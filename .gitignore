@@ -1,0 +1,23 @@
+# Build outputs
+bin/
+obj/
+publish/
+publish-single/
+
+# Visual Studio / Rider
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Binaries & runtime artifacts
+*.exe
+*.dll
+*.pdb
+*.cache
+*.log
+
+# Downloaded icon copies
+icon/

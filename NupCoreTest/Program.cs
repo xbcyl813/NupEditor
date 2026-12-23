@@ -1,0 +1,1045 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using NupEditor;
+
+class Program
+{
+    sealed class SyncProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _onReport;
+        public SyncProgress(Action<T> onReport) { _onReport = onReport; }
+        public void Report(T value) => _onReport(value);
+    }
+
+    static void Tlv(byte[] meta, ushort type, byte[] payload, ref int o)
+    {
+        BitConverter.GetBytes(type).CopyTo(meta, o);
+        BitConverter.GetBytes((ushort)0).CopyTo(meta, o + 2);
+        BitConverter.GetBytes((uint)payload.Length).CopyTo(meta, o + 4);
+        payload.CopyTo(meta, o + 8);
+        o += 8 + payload.Length;
+    }
+
+    static void BuildMinimalNup(string path)
+    {
+        // 1 pkg, 0 dirs, 0 files, meta with TLV 0001 + 0005
+        var meta = new byte[8 + 4 + 8 + 5];
+        int mo = 0;
+        Tlv(meta, 0x0001, new byte[] { 65, 66, 67, 68 }, ref mo);
+        Tlv(meta, 0x0005, System.Text.Encoding.UTF8.GetBytes("HWAoI"), ref mo);
+
+        var toc = new byte[0x30 + 0x40];
+        System.Text.Encoding.ASCII.GetBytes("TOC\x01").CopyTo(toc, 0);
+        BitConverter.GetBytes(1u).CopyTo(toc, 4);   // pkg count
+        BitConverter.GetBytes(0u).CopyTo(toc, 8);   // dirs
+        BitConverter.GetBytes(0ul).CopyTo(toc, 0x10); // files
+        ulong poolOff = (ulong)toc.Length;
+        BitConverter.GetBytes(poolOff).CopyTo(toc, 0x18);
+        BitConverter.GetBytes(1ul).CopyTo(toc, 0x20);
+
+        ulong tocOff = 0x80;
+        ulong metaOff = (tocOff + (ulong)toc.Length + 15) / 16 * 16;
+        ulong fileSize = metaOff + (ulong)meta.Length;
+
+        int r = 0x30;
+        BitConverter.GetBytes(0x04003F40232DE000ul).CopyTo(toc, r);
+        BitConverter.GetBytes(0u).CopyTo(toc, r + 0x08);
+        BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(toc, r + 0x0C);
+        BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(toc, r + 0x10);
+        BitConverter.GetBytes(0u).CopyTo(toc, r + 0x14);
+        toc[r + 0x18] = 0;
+        BitConverter.GetBytes(metaOff).CopyTo(toc, r + 0x20);
+        BitConverter.GetBytes((uint)meta.Length).CopyTo(toc, r + 0x28);
+        var sb = new byte[0x80];
+        System.Text.Encoding.ASCII.GetBytes("NUP\x01").CopyTo(sb, 0);
+        BitConverter.GetBytes(tocOff).CopyTo(sb, 0x08);
+        BitConverter.GetBytes((ulong)toc.Length).CopyTo(sb, 0x10);
+        using (var shaTmp = SHA256.Create())
+            shaTmp.ComputeHash(toc).CopyTo(sb, 0x18);
+        BitConverter.GetBytes(metaOff).CopyTo(sb, 0x38);
+        BitConverter.GetBytes(fileSize).CopyTo(sb, 0x40);
+        BitConverter.GetBytes(1u).CopyTo(sb, 0x48);
+        using (var s = SHA256.Create())
+        {
+            var u = new byte[24]; // 8+4+1 padded to 24 to hash exact pack('<QIB')
+            BitConverter.GetBytes(0x04003F40232DE000ul).CopyTo(u, 0);
+            BitConverter.GetBytes(0u).CopyTo(u, 8);
+            u[12] = 0;
+            var h = s.ComputeHash(u[0..13]);
+            Array.Copy(h, 0, sb, 0x50, 16);
+        }
+        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+        fs.Write(sb);
+        fs.Write(toc);
+        fs.Write(new byte[metaOff - tocOff - (ulong)toc.Length]);
+        fs.Write(meta);
+    }
+
+        static void TlvAt(byte[] b, ref int o, ushort type, byte[] payload)
+        {
+            BitConverter.GetBytes(type).CopyTo(b, o);
+            BitConverter.GetBytes((ushort)0).CopyTo(b, o + 2);
+            BitConverter.GetBytes((uint)payload.Length).CopyTo(b, o + 4);
+            payload.CopyTo(b, o + 8);
+            o += 8 + payload.Length;
+        }
+
+        static byte[] TlvBuf(ushort type, byte[] payload)
+        {
+            var b = new byte[8 + payload.Length];
+            int o = 0;
+            TlvAt(b, ref o, type, payload);
+            return b;
+        }
+
+        static byte[] Localized(params (string Tag, byte[] Value)[] items)
+        {
+            using var ms = new MemoryStream();
+            foreach (var (tag, val) in items)
+            {
+                var tb = System.Text.Encoding.UTF8.GetBytes(tag);
+                ms.WriteByte((byte)tb.Length);
+                ms.Write(tb);
+                ms.Write(BitConverter.GetBytes((uint)val.Length));
+                ms.Write(val);
+            }
+            return ms.ToArray();
+        }
+
+        // 构造 2 pkg（base + update）样本，每个 pkg 有独立 meta 块
+        static void BuildMultiPkgNup(string path, byte[] meta0, byte[] meta1, byte[] donorNacp = null)
+        {
+            const int ndirs = 6; // 每 pkg 3 个 dir：root/exefs/romfs
+            int tocSize = 0x30 + 0x80 + ndirs * 0x18 + 4;
+            var toc = new byte[tocSize];
+            System.Text.Encoding.ASCII.GetBytes("TOC\x01").CopyTo(toc, 0);
+            BitConverter.GetBytes(2u).CopyTo(toc, 4);
+            BitConverter.GetBytes((uint)ndirs).CopyTo(toc, 8);
+            BitConverter.GetBytes(0ul).CopyTo(toc, 0x10);
+            BitConverter.GetBytes((uint)(tocSize - 4)).CopyTo(toc, 0x18);
+            BitConverter.GetBytes(4u).CopyTo(toc, 0x20);
+            System.Text.Encoding.ASCII.GetBytes("ROOT").CopyTo(toc, tocSize - 4);
+
+            ulong tocOff = 0x80;
+            ulong meta0Off = (tocOff + (ulong)tocSize + 15) / 16 * 16;
+            ulong meta1Off = (meta0Off + (ulong)meta0.Length + 15) / 16 * 16;
+            ulong fileSize = meta1Off + (ulong)meta1.Length;
+
+            var pkgs = new[]
+            {
+                (TitleId: 0x04003F40232DE000ul, Version: 0u, Kind: (byte)0, Root: 0u, Exefs: 1u, Romfs: 2u, MetaOff: meta0Off, Meta: meta0),
+                (TitleId: 0x04003F40232DE000ul, Version: 0x30000u, Kind: (byte)1, Root: 3u, Exefs: 4u, Romfs: 5u, MetaOff: meta1Off, Meta: meta1),
+            };
+            for (int i = 0; i < 2; i++)
+            {
+                var p = pkgs[i];
+                int r = 0x30 + 0x40 * i;
+                BitConverter.GetBytes(p.TitleId).CopyTo(toc, r);
+                BitConverter.GetBytes(p.Root).CopyTo(toc, r + 8);
+                BitConverter.GetBytes(p.Exefs).CopyTo(toc, r + 12);
+                BitConverter.GetBytes(p.Romfs).CopyTo(toc, r + 16);
+                BitConverter.GetBytes(p.Version).CopyTo(toc, r + 20);
+                toc[r + 0x18] = p.Kind;
+                BitConverter.GetBytes(p.MetaOff).CopyTo(toc, r + 0x20);
+                BitConverter.GetBytes((uint)p.Meta.Length).CopyTo(toc, r + 0x28);
+                int d = 0x30 + 0x80 + 3 * i * 0x18;
+                for (int k = 0; k < 3; k++)
+                    BitConverter.GetBytes((uint)(tocSize - 4)).CopyTo(toc, d + k * 0x18); // name_off
+            }
+
+            var sb = new byte[0x80];
+            System.Text.Encoding.ASCII.GetBytes("NUP\x01").CopyTo(sb, 0);
+            BitConverter.GetBytes(tocOff).CopyTo(sb, 0x08);
+            BitConverter.GetBytes((ulong)tocSize).CopyTo(sb, 0x10);
+            using (var sha = SHA256.Create()) sha.ComputeHash(toc).CopyTo(sb, 0x18);
+            BitConverter.GetBytes(fileSize).CopyTo(sb, 0x40);
+            BitConverter.GetBytes(2u).CopyTo(sb, 0x48);
+            using (var sh = SHA256.Create())
+            {
+                var u = new byte[26]; // 2 * (8+4+1)
+                for (int i = 0; i < 2; i++)
+                {
+                    BitConverter.GetBytes(pkgs[i].TitleId).CopyTo(u, i * 13);
+                    BitConverter.GetBytes(pkgs[i].Version).CopyTo(u, i * 13 + 8);
+                    u[i * 13 + 12] = pkgs[i].Kind;
+                }
+                sh.ComputeHash(u).Take(16).ToArray().CopyTo(sb, 0x50);
+            }
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+            fs.Write(sb);
+            fs.Write(toc);
+            fs.Write(new byte[meta0Off - tocOff - (ulong)tocSize]);
+            fs.Write(meta0);
+            fs.Write(new byte[meta1Off - meta0Off - (ulong)meta0.Length]);
+            fs.Write(meta1);
+        }
+
+        static int Main(string[] args)
+        {
+            try
+            {
+                if (args.Length >= 1 && args[0] == "test-ui-dump")
+                {
+                    using var f = new Form1();
+                    f.Show();
+                    System.Windows.Forms.Application.DoEvents();
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    var tabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
+                    var editTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
+                    Console.WriteLine("LabelW=" + typeof(Form1).GetField("LabelW",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null));
+                    Console.WriteLine("top tabs=[" + string.Join(",", tabs.TabPages.Cast<System.Windows.Forms.TabPage>().Select(t => t.Text)) + "]");
+                    Console.WriteLine("edit sub tabs=[" + string.Join(",", editTabs.TabPages.Cast<System.Windows.Forms.TabPage>().Select(t => t.Text)) + "]");
+                    var stack = (System.Windows.Forms.TableLayoutPanel)editTabs.TabPages[0].Controls[0];
+                    Console.WriteLine("stack rows=" + stack.RowStyles.Count + " rowCount=" + stack.RowCount + " ctrls=" + stack.Controls.Count +
+                        " heights=[" + string.Join(",", stack.GetRowHeights()) + "] client=" + stack.ClientSize);
+                    for (int i = 0; i < stack.RowStyles.Count; i++)
+                        Console.WriteLine($"  rs{i} {stack.RowStyles[i].SizeType} {stack.RowStyles[i].Height}");
+                    for (int i = 0; i < stack.Controls.Count; i++)
+                    {
+                        var c = stack.Controls[i];
+                        Console.WriteLine($"  idx{i} (row={stack.GetRow(c)},col={stack.GetColumn(c)}) {c.GetType().Name} vis={c.Visible} b={c.Bounds} margin={c.Margin}");
+                        if (c is System.Windows.Forms.TableLayoutPanel tlp)
+                        {
+                            Console.WriteLine("    inner rows=[" + string.Join(",", tlp.GetRowHeights()) + "] cols=[" + string.Join(",", tlp.GetColumnWidths()) + "]");
+                            if (tlp.Controls.Count == 2 && tlp.Controls[0] is System.Windows.Forms.TableLayoutPanel il)
+                            {
+                                Console.WriteLine("    left rows=[" + string.Join(",", il.GetRowHeights()) + "]");
+                                foreach (System.Windows.Forms.Control lc in il.Controls)
+                                    Console.WriteLine($"      leftchild (row={il.GetRow(lc)}) {lc.GetType().Name} b={lc.Bounds}");
+                            }
+                            foreach (System.Windows.Forms.Control ic in tlp.Controls)
+                            {
+                                Console.WriteLine($"    child {ic.GetType().Name} '{ic.Text}' vis={ic.Visible} b={ic.Bounds}");
+                                foreach (System.Windows.Forms.Control cc in ic.Controls)
+                                    Console.WriteLine($"      btn '{cc.Text}' vis={cc.Visible} enabled={cc.Enabled} b={cc.Bounds}");
+                            }
+                        }
+                    }
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-icon-save")
+                {
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup-icon-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(tmp);
+                    try
+                    {
+                        using var bmp = new System.Drawing.Bitmap(256, 256);
+                        using (var g = System.Drawing.Graphics.FromImage(bmp))
+                            g.Clear(System.Drawing.Color.CornflowerBlue);
+                        using var src = new MemoryStream();
+                        bmp.Save(src, System.Drawing.Imaging.ImageFormat.Png);
+                        byte[] jpeg = IconProcessor.ProcessBytes(src.ToArray()).Jpeg;
+                        string enName = "The Legend of Zelda: Tears of the Kingdom";
+                        string path = Form1.SaveIconCopy(jpeg, 0x04009B802881A000UL, tmp, enName);
+                        string want = Path.Combine(tmp, "icon", "The Legend of Zelda - Tears of the Kingdom.jpg");
+                        if (path != want || !File.Exists(want) || !File.ReadAllBytes(want).SequenceEqual(jpeg))
+                            throw new Exception("图标副本未按游戏英文名保存到 icon 文件夹或字节不一致: " + path);
+                        byte[] jpeg2 = new byte[jpeg.Length];
+                        Array.Copy(jpeg, jpeg2, jpeg.Length);
+                        jpeg2[100] ^= 0x55;
+                        Form1.SaveIconCopy(jpeg2, 0x04009B802881A000UL, tmp, enName);
+                        if (!File.ReadAllBytes(want).SequenceEqual(jpeg2))
+                            throw new Exception("重复查询未覆盖为最新图标");
+                        string joined = Form1.SaveIconCopy(jpeg, 0x04009B802881A000UL, tmp, "Game/Name");
+                        if (joined != Path.Combine(tmp, "icon", "Game Name.jpg") || !File.Exists(joined))
+                            throw new Exception("去掉非法字符造成单词粘连时应补空格: " + joined);
+                        string multi = Form1.SaveIconCopy(jpeg, 0x04009B802881A000UL, tmp, "A//B:C ? D");
+                        if (multi != Path.Combine(tmp, "icon", "A B-C D.jpg") || !File.Exists(multi))
+                            throw new Exception("连续非法字符与多余空白应折叠为单个空格，冒号替换为 -: " + multi);
+                        string tight = Form1.SaveIconCopy(jpeg, 0x04009B802881A000UL, tmp, "A:B");
+                        if (tight != Path.Combine(tmp, "icon", "A-B.jpg") || !File.Exists(tight))
+                            throw new Exception("无空格冒号应替换为 - 而非补空格: " + tight);
+                        string under = Form1.SaveIconCopy(jpeg, 0x04009B802881A000UL, tmp, "Game_Title: Deluxe");
+                        if (under != Path.Combine(tmp, "icon", "Game_Title - Deluxe.jpg") || !File.Exists(under))
+                            throw new Exception("原有下划线应保留，冒号替换为 - 且不重复补空格: " + under);
+                        string fallback = Form1.SaveIconCopy(jpeg, 0x04009B802881A000UL, tmp, null);
+                        if (fallback != Path.Combine(tmp, "icon", "04009B802881A000.jpg") || !File.Exists(fallback))
+                            throw new Exception("无英文名时应回退 Title ID 文件名");
+                        bool threw = false;
+                        try { Form1.SaveIconCopy(Array.Empty<byte>(), 0x04009B802881A000UL, tmp, enName); }
+                        catch (InvalidDataException) { threw = true; }
+                        if (!threw) throw new Exception("空图标数据应抛 InvalidDataException");
+                        Console.WriteLine("PASS: 网络图标副本按游戏英文名保存到 icon/<英文名>.jpg、非法字符清洗、覆盖更新、Title ID 兜底与空数据校验均正确");
+                    }
+                    finally { Directory.Delete(tmp, true); }
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-ui-mode")
+                {
+                    using var f = new Form1();
+                    f.Show();
+                    System.Windows.Forms.Application.DoEvents();
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    object F(string name) => typeof(Form1).GetField(name, flags).GetValue(f);
+                    void Check(string name, bool want)
+                    {
+                        bool got = ((Control)F(name)).Visible == want;
+                        if (!got) throw new Exception($"{name}.Visible 期望 {want}");
+                    }
+                    void CheckHeight(string name, float want)
+                    {
+                        float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
+                        if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
+                    }
+                    if (f.Text != "NUP 管理器") throw new Exception("程序标题应为「NUP 管理器」，实际: " + f.Text);
+                    var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
+                    var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
+                    var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
+                    if (topTabs.TabPages.Count != 2 || topTabs.TabPages[0].Text != "信息修改/压制nup" || topTabs.TabPages[1].Text != "解包")
+                        throw new Exception("顶层标签应为「信息修改/压制nup」与「解包」");
+                    if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != "基础信息" ||
+                        subTabs.TabPages[1].Text != "语言 / 掩码" || subTabs.TabPages[2].Text != "高级 NACP 字段" ||
+                        subTabs.TabPages[3].Text != "容器 / pkg 记录")
+                        throw new Exception("「信息修改/压制nup」内部应含 4 个子页");
+                    Check("rbModeNup", true);
+                    Check("rowNupSource", true);
+                    Check("rowFolderSource", false);
+                    Check("packOpts", false);
+                    CheckHeight("rowPackOpts", 0);
+                    Check("chkBackup", true);
+                    CheckHeight("rowBackup", 22);
+                    Check("btnApply", true);
+                    Check("btnApplyCancel", true);
+                    Check("btnPack", false);
+                    Check("btnPackCancel", false);
+                    if (((System.Windows.Forms.Button)F("btnApply")).Height != 23)
+                        throw new Exception("按钮行被压缩，应用按钮高度不为 23");
+                    if (!((System.Windows.Forms.TextBox)F("txtOutput")).Enabled)
+                        throw new Exception("默认 NUP 方式输出路径应可编辑");
+                    // 切到「游戏文件夹」
+                    ((System.Windows.Forms.RadioButton)F("rbModeFolder")).Checked = true;
+                    Check("rowNupSource", false);
+                    Check("rowFolderSource", true);
+                    Check("packOpts", true);
+                    CheckHeight("rowPackOpts", 26);
+                    Check("chkBackup", false);
+                    CheckHeight("rowBackup", 0);
+                    Check("chkSaveIconCopy", true);
+                    Check("btnApply", false);
+                    Check("btnApplyCancel", false);
+                    Check("btnPack", true);
+                    Check("btnPackCancel", true);
+                    // 压制选项下拉框左端与所有文本框左端严格对齐（用父容器坐标，避开 TextBox.PointToScreen 的 2px 边框补偿）
+                    var cmb = (System.Windows.Forms.ComboBox)F("cmbPackLevel");
+                    var nameBox = (System.Windows.Forms.TextBox)F("txtName");
+                    int cmbX = cmb.Parent.PointToScreen(new System.Drawing.Point(cmb.Left, 0)).X;
+                    int boxX = nameBox.Parent.PointToScreen(new System.Drawing.Point(nameBox.Left, 0)).X;
+                    if (cmbX != boxX) throw new Exception($"压制选项下拉框未与文本框左端对齐: combo={cmbX}, text={boxX}");
+                    foreach (int h in basicStack.GetRowHeights())
+                        if (h < 0) throw new Exception($"文件夹方式存在被压缩的行高 {h}");
+                    var txtOut = (System.Windows.Forms.TextBox)F("txtOutput");
+                    if (!txtOut.Enabled || txtOut.ForeColor != System.Drawing.Color.Gray)
+                        throw new Exception("切到文件夹方式后输出路径应可编辑且为占位");
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup-ui-" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(Path.Combine(tmp, "base"));
+                    try
+                    {
+                        typeof(Form1).GetMethod("InspectFolder", flags).Invoke(f, new object[] { tmp });
+                        Check("btnPack", true);
+                        Check("btnApply", false);
+                        string wantOut = Path.Combine(Path.GetDirectoryName(tmp), Path.GetFileName(tmp) + ".nup");
+                        if (txtOut.Text != wantOut) throw new Exception("文件夹方式输出建议应为 " + wantOut + "，实际 " + txtOut.Text);
+                    }
+                    finally { Directory.Delete(tmp, true); }
+                    // 切回「NUP 文件」
+                    ((System.Windows.Forms.RadioButton)F("rbModeNup")).Checked = true;
+                    Check("rowNupSource", true);
+                    Check("packOpts", false);
+                    Check("chkBackup", true);
+                    Check("btnApply", true);
+                    Check("btnApplyCancel", true);
+                    Check("btnPack", false);
+
+                    // 1) 标签列宽合理，所有文本框左端对齐
+                    int labelW = (int)typeof(Form1).GetField("LabelW", flags | System.Reflection.BindingFlags.Static).GetValue(null);
+                    if (labelW < 60 || labelW > 95) throw new Exception($"标签列宽不合理: {labelW}");
+                    foreach (string boxName in new[] { "txtNup", "txtArcFolder", "txtName", "txtPublisher", "txtVersion",
+                                                       "txtIcon", "txtOutput", "txtTitleId", "txtPkgVersion", "txtKind", "txtFlags" })
+                    {
+                        var box = (System.Windows.Forms.TextBox)F(boxName);
+                        var row = (System.Windows.Forms.TableLayoutPanel)box.Parent;
+                        if (row.GetColumn(box) != 1 || box.Left != labelW)
+                            throw new Exception($"{boxName} 左端未与标签列对齐: left={box.Left}, labelW={labelW}");
+                    }
+                    // 2) 「备份原文件」紧随输出路径所在 main 行下方
+                    int mainRow = basicStack.GetRow(basicStack.Controls[2]);
+                    int backupRow = basicStack.GetRow((Control)F("chkBackup"));
+                    if (backupRow != mainRow + 1) throw new Exception($"备份选项应在输出路径下方: main={mainRow}, backup={backupRow}");
+                    // 「在本地保存图标文件副本」默认勾选、两种模式可见、左端与标签对齐
+                    var saveIcon = (System.Windows.Forms.CheckBox)F("chkSaveIconCopy");
+                    if (!saveIcon.Checked || !saveIcon.Visible) throw new Exception("本地保存图标副本选项应默认勾选且可见");
+                    int saveIconRow = basicStack.GetRow(saveIcon);
+                    if (saveIconRow != basicStack.GetRow((Control)F("packOpts")) + 1)
+                        throw new Exception("本地保存图标副本选项应位于备份/压制选项下方");
+                    int saveIconX = saveIcon.PointToScreen(new System.Drawing.Point(saveIcon.Padding.Left, 0)).X;
+                    int labelX0 = ((System.Windows.Forms.TextBox)F("txtName")).Parent.PointToScreen(System.Drawing.Point.Empty).X;
+                    if (saveIconX != labelX0) throw new Exception($"本地保存图标副本选项左端未对齐: {saveIconX}/{labelX0}");
+                    // 3) 功能按钮组水平居中
+                    var applyBar = (System.Windows.Forms.TableLayoutPanel)((Control)F("btnLookup")).Parent.Parent;
+                    var btnGroup = applyBar.Controls[0];
+                    int delta = Math.Abs((btnGroup.Left + btnGroup.Width / 2) - applyBar.Width / 2);
+                    if (delta > 2) throw new Exception($"功能按钮组未水平居中，偏差 {delta}px");
+                    var lookup = (System.Windows.Forms.Button)F("btnLookup");
+                    var apply = (System.Windows.Forms.Button)F("btnApply");
+                    var applyCancel = (System.Windows.Forms.Button)F("btnApplyCancel");
+                    if (!(lookup.Left < apply.Left && apply.Left < applyCancel.Left))
+                        throw new Exception("按钮顺序应为 查询 / 应用 / 取消");
+                    // 4) 黑底日志只在第一个子页
+                    var logPanel = ((Control)F("txtLog")).Parent;
+                    if (subTabs.TabPages[0].Controls.Count != 2 || !subTabs.TabPages[0].Controls.Contains(logPanel))
+                        throw new Exception("黑底日志框应只位于第一个子页");
+                    int gapToLog = logPanel.PointToScreen(System.Drawing.Point.Empty).Y
+                                 - applyBar.PointToScreen(new System.Drawing.Point(0, applyBar.Height)).Y;
+                    if (Math.Abs(gapToLog - 10) > 1)
+                        throw new Exception($"按钮行距日志框上沿应约 10px，实际 {gapToLog}px");
+                    for (int i = 1; i < subTabs.TabPages.Count; i++)
+                        if (subTabs.TabPages[i].Controls.Contains(logPanel))
+                            throw new Exception($"第 {i + 1} 个子页不应显示黑底日志框");
+                    // 5) 解包页取消按钮在左、开始解包在右，整体居中
+                    var arcStack = (System.Windows.Forms.TableLayoutPanel)topTabs.TabPages[1].Controls[0];
+                    var arcExtract = (System.Windows.Forms.Button)F("btnArcExtract");
+                    var arcCancel = (System.Windows.Forms.Button)F("btnArcCancel");
+                    if (arcExtract.Parent != arcCancel.Parent || !(arcExtract.Left < arcCancel.Left))
+                        throw new Exception("解包按钮应为「开始解包」在左、「取消解包」在右");
+                    var arcGroup = arcExtract.Parent;
+                    int arcDelta = Math.Abs((arcGroup.Left + arcGroup.Width / 2) - arcGroup.Parent.Width / 2);
+                    if (arcDelta > 2) throw new Exception($"解包按钮组未水平居中，偏差 {arcDelta}px");
+                    // 6) 源路径行与下方编辑区左右对齐
+                    var srcTxt = (System.Windows.Forms.TextBox)F("txtNup");
+                    var nameTxt = (System.Windows.Forms.TextBox)F("txtName");
+                    var srcBrowse = (System.Windows.Forms.Button)srcTxt.Parent.Controls[2];
+                    var iconTxt = (System.Windows.Forms.TextBox)F("txtIcon");
+                    var iconBrowse = (System.Windows.Forms.Button)iconTxt.Parent.Controls[2];
+                    int srcLeft = srcTxt.Parent.Left + srcTxt.Left;
+                    int nameLeft = nameTxt.Parent.Left + nameTxt.Left;
+                    int srcRight = srcTxt.Parent.Left + srcBrowse.Left + srcBrowse.Width;
+                    int iconRight = iconTxt.Parent.Left + iconBrowse.Left + iconBrowse.Width;
+                    if (srcLeft != nameLeft || srcRight != iconRight)
+                        throw new Exception($"源路径行未与下方编辑区对齐: 左 {srcLeft}/{nameLeft}，右 {srcRight}/{iconRight}");
+                    // 备份选项与压制选项左端与上方编辑区标签左端对齐
+                    int labelX = nameTxt.Parent.PointToScreen(System.Drawing.Point.Empty).X;
+                    var chk = (Control)F("chkBackup");
+                    var pack = (Control)F("packOpts");
+                    int chkX = chk.PointToScreen(new System.Drawing.Point(chk.Padding.Left, 0)).X;
+                    int packX = pack.PointToScreen(new System.Drawing.Point(pack.Padding.Left, 0)).X;
+                    if (chkX != labelX || packX != labelX)
+                        throw new Exception($"备份/压制选项左端未对齐: 期望 {labelX}，实际 chk={chkX} pack={packX}");
+                    // 7) 按钮行与上方可见控件之间留出约 10px 间距（6px 行高 + 4px 下边距）
+                    int applyRow = basicStack.GetRow(applyBar);
+                    int gap = basicStack.GetRowHeights()[applyRow - 1];
+                    if (gap < 6 || gap > 12) throw new Exception($"按钮行上方间距应约 10px，实际 {gap}px");
+                    // 8) 解包页标题无多余装饰符号
+                    var firstLabel = (System.Windows.Forms.Label)arcStack.Controls[0];
+                    if (firstLabel.Text.StartsWith("──") || !firstLabel.Text.StartsWith("解包："))
+                        throw new Exception("解包页标题不应带「──」前缀: " + firstLabel.Text);
+                    // 9) 解包页 pkg 列表高度应能容纳 8 行
+                    var arcPkgs = (System.Windows.Forms.CheckedListBox)F("lstArcPkgs");
+                    if (arcPkgs.Height < arcPkgs.ItemHeight * 8 + 4)
+                        throw new Exception($"解包页 pkg 列表不足 8 行或末行余量不足: Height={arcPkgs.Height}, ItemHeight={arcPkgs.ItemHeight}");
+                    Console.WriteLine("PASS: 顶层双页 + 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-titleid-derive")
+                {
+                    void Derive(ulong tid, bool wantOk, ulong wantBase)
+                    {
+                        bool ok = TitleIdLookup.TryDeriveBaseTitleId(tid, out ulong b);
+                        if (ok != wantOk || (wantOk && b != wantBase))
+                            throw new Exception($"Title ID 派生错误: {tid:X16} -> ok={ok}, base={b:X16}");
+                    }
+                    Derive(0x0400E95004038001UL, true, 0x0100E95004038000UL);
+                    Derive(0x0400E95004038801UL, true, 0x0100E95004038000UL);
+                    Derive(0x0500E95004038002UL, true, 0x0100E95004038000UL);
+                    Derive(0x0100E95004038000UL, false, 0);
+                    Derive(0x0400E95004038000UL, false, 0);
+                    Console.WriteLine("PASS: 更新/DLC Title ID 回退到游戏本体 Title ID 的派生规则正确");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-gb-title")
+                {
+                    var parse = typeof(TitleIdLookup).GetMethod("ParseOfficialPage",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    string Name(object o) => (string)o.GetType().GetField("Name").GetValue(o);
+                    string GbPage(string extra) => "<html><head>"
+                        + "<title>Xenoblade Chronicles 2 | Nintendo Switch games | Games | Nintendo UK</title>"
+                        + "<meta itemprop=\"name\" property=\"og:title\" content=\"Search for the ultimate paradise, Elysium, in Xenoblade Chronicles 2\">"
+                        + "<meta name=\"twitter:title\" content=\"Search for the ultimate paradise, Elysium, in Xenoblade Chronicles 2\">"
+                        + extra + "</head><body><h1>{{ pageTitle }}</h1><h1>Xenoblade Chronicles 2</h1></body></html>";
+                    string n1 = Name(parse.Invoke(null, new object[] { GbPage("") }));
+                    if (n1 != "Xenoblade Chronicles 2")
+                        throw new Exception("GB 商店应取 <title>/<h1> 的真实游戏名，而非 og:title 宣传语: " + n1);
+                    string n2 = Name(parse.Invoke(null, new object[] {
+                        GbPage("").Replace("<title>Xenoblade Chronicles 2 | Nintendo Switch games | Games | Nintendo UK</title>", "") }));
+                    if (n2 != "Xenoblade Chronicles 2")
+                        throw new Exception("无 <title> 时应过滤宣传语并回退到 <h1>: " + n2);
+                    string n3 = Name(parse.Invoke(null, new object[] {
+                        "<html><head><meta property=\"og:title\" content=\"Journey to the Savage Planet - Nintendo Official Site\"></head></html>" }));
+                    if (n3 != "Journey to the Savage Planet")
+                        throw new Exception("正常 og:title 不应被误判为宣传语: " + n3);
+                    Console.WriteLine("PASS: GB 商店宣传语过滤，正确提取游戏名且不影响正常 og:title");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-lookup")
+                {
+                    ulong tid = args.Length >= 2 ? Convert.ToUInt64(args[1], 16) : 0x04009B802881A000UL;
+                    var r = TitleIdLookup.QueryOfficial(tid, s => Console.WriteLine("  " + s));
+                    Console.WriteLine($"OfficialOk={r.OfficialOk} name={string.Join("/", r.OfficialNames)} " +
+                        $"publisher={r.Official.Publisher} nsuid={r.Official.NsuId} " +
+                        $"icon={(r.Official.IconJpeg == null ? 0 : r.Official.IconJpeg.Length)}B ({r.Official.IconSource}) " +
+                        $"sources={string.Join("+", r.Official.Sources)}");
+                    if (args.Length >= 2) return 0;
+                    if (r.Official.Publisher != "Nicalis") throw new Exception("发行商缺失或不对");
+                    if (r.Official.NsuId != "70010000126905") throw new Exception("nsuid 缺失或不对");
+                    if (r.Official.IconJpeg == null) throw new Exception("官方方图缺失");
+                    Console.WriteLine("PASS: 官方商店精确匹配补齐发行商 / nsuid / 官方方图");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-validate")
+                {
+                    var existing = new string[16];
+                    existing[0] = "English Name";
+                    // 勾选 0(有当前名) + 14(无名字) → 应报缺 zh-CN，发行商留空不算错
+                    var opt = new NupCore.WriteOptions
+                    {
+                        EnforceSupportedLangNames = true,
+                        SupportedLanguages = (1u << 0) | (1u << 14),
+                        ExistingLangNames = existing,
+                    };
+                    var errs = NupCore.ValidateOptions(opt);
+                    if (errs.Count != 1 || !errs[0].Contains("zh-CN")) throw new Exception("应报缺 zh-CN 游戏名: " + string.Join("; ", errs));
+                    Console.WriteLine("PASS: 勾选支持但缺名被拦下（zh-CN）");
+                    // 填入新名字后通过，发行商为空仍通过
+                    opt.LangNames = new string[16];
+                    opt.LangNames[14] = "中文名";
+                    errs = NupCore.ValidateOptions(opt);
+                    if (errs.Count != 0) throw new Exception("填名后应通过: " + string.Join("; ", errs));
+                    Console.WriteLine("PASS: 填名后通过，发行商可留空");
+                    // 统一游戏名覆盖所有语言槽
+                    opt.LangNames = null;
+                    opt.NewName = "统一游戏名";
+                    errs = NupCore.ValidateOptions(opt);
+                    if (errs.Count != 0) throw new Exception("统一游戏名应通过: " + string.Join("; ", errs));
+                    Console.WriteLine("PASS: 基础信息统一游戏名覆盖通过");
+                    // 纯空格 / 过长视为无效
+                    opt.NewName = null;
+                    opt.LangNames = new string[16];
+                    opt.LangNames[14] = "   ";
+                    errs = NupCore.ValidateOptions(opt);
+                    if (errs.Count != 1) throw new Exception("纯空格应无效");
+                    opt.LangNames[14] = new string('中', 300);
+                    errs = NupCore.ValidateOptions(opt);
+                    if (errs.Count == 0) throw new Exception("超长名字应无效");
+                    Console.WriteLine("PASS: 纯空格与超长名字被拦下");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-archive")
+                {
+                    string root = Path.Combine(Path.GetTempPath(), "nup_arch_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    string srcDir = Path.Combine(root, "src");
+                    string outDir = Path.Combine(root, "extracted");
+                    string nup = Path.Combine(root, "packed.nup");
+                    string nup2 = Path.Combine(root, "repacked.nup");
+                    try
+                    {
+                        Directory.CreateDirectory(Path.Combine(srcDir, "base", "exefs"));
+                        Directory.CreateDirectory(Path.Combine(srcDir, "base", "romfs", "data"));
+                        Directory.CreateDirectory(Path.Combine(srcDir, "base", "control"));
+                        var rnd = new Random(42);
+                        byte[] incompressible = new byte[300000]; rnd.NextBytes(incompressible);
+                        byte[] compressible = Enumerable.Range(0, 200000).Select(i => (byte)(i % 37)).ToArray();
+                        byte[] nacp = new byte[0x4000];
+                        byte[] title = System.Text.Encoding.UTF8.GetBytes("Archive RoundTrip");
+                        title.CopyTo(nacp, 0);
+                        System.Text.Encoding.ASCII.GetBytes("1.0.0").CopyTo(nacp, 0x3060);
+                        byte[] icon = new byte[4096]; icon[0] = 0xFF; icon[1] = 0xD8; icon[2] = 0xFF;
+                        var files = new Dictionary<string, byte[]>
+                        {
+                            ["base/exefs/main"] = incompressible,
+                            ["base/exefs/main.npdm"] = System.Text.Encoding.ASCII.GetBytes("NPDM"),
+                            ["base/romfs/data/a.bin"] = compressible,
+                            ["base/romfs/data/b.bin"] = compressible, // 应与 a.bin 共享同一 extent
+                            ["base/romfs/big.bin"] = incompressible,  // 重复 + 不可压缩
+                            ["base/control/control.nacp"] = nacp,
+                            ["base/control/icon.jpg"] = icon,
+                        };
+                        foreach (var kv in files)
+                            File.WriteAllBytes(Path.Combine(srcDir, kv.Key.Replace('/', Path.DirectorySeparatorChar)), kv.Value);
+                        string manifest = "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"04009B802881A000\",\"version\":0,\"kind\":0,\"flags\":0,\"metadata\":[[2,\"" +
+                            Convert.ToBase64String(nacp) + "\"],[3,\"" + Convert.ToBase64String(icon) + "\"]]}]}";
+                        File.WriteAllText(Path.Combine(srcDir, "nup-manifest.json"), manifest);
+
+                        var prog = new List<ArchiveProgress>();
+                        var packRes = NupArchive.Pack(srcDir, nup, new PackOptions { Level = 3, LargeRaw = true, Verify = true },
+                            new SyncProgress<ArchiveProgress>(p => prog.Add(p)));
+                        Console.WriteLine($"压制: {packRes.Size:N0} 字节, {packRes.Files} 文件, 去重 {packRes.Duplicates}");
+                        if (packRes.Files != 7 || packRes.Duplicates < 2) throw new Exception("去重或文件数不符");
+                        if (prog.Count == 0 || prog[prog.Count - 1].Percent != 100) throw new Exception("压制无进度回调");
+
+                        long uncompressed1;
+                        using (var ar = NupArchive.Open(nup))
+                        {
+                            if (ar.Packages.Count != 1 || ar.Packages[0].Exefs == NupArchive.None || ar.Packages[0].Romfs == NupArchive.None)
+                                throw new Exception("exefs/romfs 目录索引未正确写入");
+                            if (ar.Packages[0].Tlvs.Count != 2) throw new Exception("manifest TLV 未还原");
+                            ar.Verify();
+                            uncompressed1 = ar.UncompressedTotal;
+                            Console.WriteLine($"解析: {ar.Files.Count} 文件, 原始 {ar.UncompressedTotal:N0} 字节, 全部 SHA-256 OK");
+                        }
+
+                        var exRes = NupArchive.Extract(nup, outDir);
+                        if (exRes.Files != 7) throw new Exception("解包文件数不符");
+                        foreach (var kv in files)
+                        {
+                            byte[] got = File.ReadAllBytes(Path.Combine(outDir, kv.Key.Replace('/', Path.DirectorySeparatorChar)));
+                            if (!got.SequenceEqual(kv.Value)) throw new Exception("解包内容不一致: " + kv.Key);
+                        }
+                        Console.WriteLine("解包: 7 个文件与源逐字节一致");
+
+                        var pack2 = NupArchive.Pack(outDir, nup2, new PackOptions { Level = 3, Verify = true });
+                        using (var ar2 = NupArchive.Open(nup2))
+                        {
+                            if (ar2.UncompressedTotal != uncompressed1) throw new Exception("二次压制后原始总量变化");
+                            ar2.Verify();
+                        }
+                        Console.WriteLine($"二次压制并复验通过: {pack2.Size:N0} 字节");
+                        Console.WriteLine("PASS: 原生 C# 解包 / 压制 / 去重 / 复验全流程");
+                        return 0;
+                    }
+                    finally
+                    {
+                        if (Directory.Exists(root)) Directory.Delete(root, true);
+                    }
+                }
+                if (args.Length >= 1 && args[0] == "test-s2e-archive")
+                {
+                    string root = Path.Combine(Path.GetTempPath(), "nup_s2e_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    string src = Path.Combine(root, "src"), outDir = Path.Combine(root, "ex");
+                    string nup = Path.Combine(root, "s2e.nup"), bad = Path.Combine(root, "bad.nup");
+                    try
+                    {
+                        // S2E 升级包：base 为 04...X001（S2 升级补丁本体），DLC 为 01...X00n（S1 命名空间）
+                        Directory.CreateDirectory(Path.Combine(src, "base", "romfs"));
+                        Directory.CreateDirectory(Path.Combine(src, "dlc", "0100E95004039001", "0", "romfs"));
+                        byte[] baseData = Enumerable.Range(0, 50000).Select(i => (byte)(i % 17)).ToArray();
+                        byte[] dlcData = Enumerable.Range(0, 4096).Select(i => (byte)(i * 7)).ToArray();
+                        File.WriteAllBytes(Path.Combine(src, "base", "romfs", "s2.bin"), baseData);
+                        File.WriteAllBytes(Path.Combine(src, "dlc", "0100E95004039001", "0", "romfs", "d.bin"), dlcData);
+                        string Manifest(string dlcTid) =>
+                            "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[" +
+                            "{\"path\":\"base\",\"title_id\":\"0400E95004038001\",\"version\":69632,\"kind\":0,\"flags\":0,\"metadata\":[]}," +
+                            "{\"path\":\"dlc/0100E95004039001/0\",\"title_id\":\"" + dlcTid + "\",\"version\":0,\"kind\":2,\"flags\":0,\"metadata\":[]}]}";
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"), Manifest("0100E95004039001"));
+                        var pr = NupArchive.Pack(src, nup, new PackOptions { Level = 3, Verify = true });
+                        using (var ar = NupArchive.Open(nup))
+                        {
+                            if (ar.Packages.Count != 2) throw new Exception("S2E 包应解析出 2 个 pkg");
+                            ar.Verify();
+                        }
+                        NupArchive.Extract(nup, outDir);
+                        if (!File.ReadAllBytes(Path.Combine(outDir, "base", "romfs", "s2.bin")).SequenceEqual(baseData) ||
+                            !File.ReadAllBytes(Path.Combine(outDir, "dlc", "0100E95004039001", "0", "romfs", "d.bin")).SequenceEqual(dlcData))
+                            throw new Exception("S2E 解包内容不一致");
+                        Console.WriteLine($"PASS: S2E 升级包（04 base + 01 DLC）压制/校验/解包通过，{pr.Size:N0} 字节");
+
+                        // 真正不同游戏的 DLC 仍须拦截
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"), Manifest("01007EF00011E000"));
+                        NupArchive.Pack(src, bad, new PackOptions { Level = 3, Verify = false });
+                        bool rejected = false;
+                        try { using var arBad = NupArchive.Open(bad); }
+                        catch (Exception ex) when (ex.Message.Contains("不属于同一游戏")) { rejected = true; }
+                        if (!rejected) throw new Exception("真正不同游戏的 DLC 仍应被拒绝");
+                        Console.WriteLine("PASS: 真正不同游戏的 update/DLC 仍被正确拦截");
+                        return 0;
+                    }
+                    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                }
+                if (args.Length >= 1 && args[0] == "test-open-only")
+                {
+                    string path = args[1];
+                    using (var ar = NupArchive.Open(path))
+                    {
+                        Console.WriteLine($"NupArchive.Open OK: {ar.Packages.Count} pkg, {ar.Files.Count} files");
+                        foreach (var p in ar.Packages)
+                            Console.WriteLine($"  pkg{p.Index}: {p.TitleId:X16} kind={p.Kind} ver=0x{p.Version:X} flags={p.Flags}");
+                    }
+                    var st = NupCore.Analyze(path);
+                    var r = NupCore.Resolve(st);
+                    Console.WriteLine($"NupCore.Resolve: base={st.BaseIndex} newest={st.NewestIndex} under={st.UnderIndex} " +
+                        $"name='{r.Name}' publisher='{r.Publisher}' ver='{r.DisplayVersion}' icon={(r.Icon == null ? 0 : r.Icon.Length)}B");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-archive-real")
+                {
+                    string realPath = args.Length >= 2 ? args[1] : "E:/Switch2/Hyrule_Warriors_Age_of_Imprisonment_CN.nup";
+                    bool quick = args.Length >= 3 && args[2] == "quick";
+                    using var ar = NupArchive.Open(realPath);
+                    Console.WriteLine($"真实 NUP 解析: {ar.Packages.Count} pkg, {ar.Files.Count} 文件, " +
+                        $"未压缩 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GiB, 归档 {ar.Size / (1024.0 * 1024 * 1024):F2} GiB");
+                    foreach (var p in ar.Packages)
+                        Console.WriteLine($"  pkg{p.Index}: {p.TitleId:X16} kind={p.Kind} ver=0x{p.Version:X} files={p.Files.Count} TLV=[{string.Join(",", p.Tlvs.Select(t => t.Type.ToString("X4")))}]");
+                    long codec1 = ar.Files.Count(f => f.Codec == 1), codec2 = ar.Files.Count(f => f.Codec == 2);
+                    Console.WriteLine($"  codec: zstd={codec1} lz4b={codec2} raw={ar.Files.Count - codec1 - codec2}");
+                    if (quick)
+                    {
+                        // FILE #3 是 NSP-Box 4.0.0 误判的多帧 zstd extent
+                        for (int i = 0; i < Math.Min(10, ar.Files.Count); i++)
+                            ar.CopyFileTo(i, Stream.Null);
+                        Console.WriteLine("PASS: 前 10 个文件（含多帧 zstd extent #3）解压 SHA-256 全部通过");
+                    }
+                    else
+                    {
+                        ar.Verify();
+                        Console.WriteLine("PASS: 真实 44 GB NUP 全量解压 SHA-256 校验通过");
+                    }
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-inplace")
+                {
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup_inplace_test.nup");
+                    BuildMinimalNup(tmp);
+                    byte[] payloadBefore = File.ReadAllBytes(tmp);
+                    int beforeLen = payloadBefore.Length;
+                    var pcts = new System.Collections.Generic.List<int>();
+                    var opt = new NupCore.WriteOptions { NewName = "InPlaceName" };
+                    var res = NupCore.WriteFile(tmp, tmp, -1, opt, null,
+                        new SyncProgress<NupCore.WriteProgress>(p => pcts.Add(p.Percent)));
+                    if (res.NewPath != tmp) throw new Exception("原地修改路径不符");
+                    if (pcts.Count < 5 || pcts[0] != 2 || pcts[pcts.Count - 1] != 100)
+                        throw new Exception("进度回调异常");
+                    for (int i = 1; i < pcts.Count; i++)
+                        if (pcts[i] < pcts[i - 1]) throw new Exception("进度非单调");
+                    var resolved = NupCore.Resolve(NupCore.Analyze(tmp));
+                    if (resolved.Name != "InPlaceName") throw new Exception("原地修改后名称未生效: " + resolved.Name);
+                    byte[] after = File.ReadAllBytes(tmp);
+                    for (int i = 0x80; i < beforeLen - 0x40; i++)
+                        if (after[i] != payloadBefore[i]) throw new Exception("原地修改误改了非 meta/TOC/superblock 区域 @" + i);
+                    Console.WriteLine($"PASS: 原地修改成功（{beforeLen} → {after.Length} 字节，进度 {pcts.Count} 次，payload 未变）");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-structure")
+                {
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup_struct_test.nup");
+                    string dst = Path.Combine(Path.GetTempPath(), "nup_struct_test_edited.nup");
+                    // pkg0(base) 有 0005 旧名；pkg1(update/newest) 只有 0001/0008
+                    byte[] meta0 = System.Linq.Enumerable.Concat(
+                        TlvBuf(0x0001, new byte[] { 1, 2, 3, 4 }),
+                        TlvBuf(0x0005, System.Text.Encoding.UTF8.GetBytes("HWAoI"))).ToArray();
+                    byte[] meta1 = TlvBuf(0x0001, new byte[] { 9, 9 });
+                    BuildMultiPkgNup(tmp, meta0, meta1);
+                    var st = NupCore.Analyze(tmp);
+                    var r = NupCore.Resolve(st);
+                    Console.WriteLine($"结构: {st.DescribeRoles()}");
+                    Console.WriteLine($"读取: name='{r.Name}' ({r.NameSource}) version='{r.DisplayVersion}' nacp={r.NacpSource}");
+                    if (st.BaseIndex != 0 || st.NewestIndex != 1 || st.PrimaryIndex != 1) throw new Exception("角色判定错误");
+                    if (r.Name != "HWAoI") throw new Exception("应回退读到 pkg0 的 TLV0005");
+
+                    var opt = new NupCore.WriteOptions
+                    {
+                        NewName = "塞尔达无双 封印战记",
+                        NewPublisher = "Nintendo",
+                        DisplayVersion = "1.0.1",
+                        PkgVersion = 0x30001,
+                    };
+                    var pcts = new System.Collections.Generic.List<int>();
+                    var res = NupCore.WriteNewFile(tmp, dst, -1, opt,
+                        new Progress<string>(m => Console.WriteLine("  " + m)),
+                        new SyncProgress<NupCore.WriteProgress>(p => pcts.Add(p.Percent)));
+                    if (pcts.Count == 0 || pcts[0] != 2 || pcts[pcts.Count - 1] != 100 ||
+                        pcts.Zip(pcts.Skip(1), (a, b) => b >= a).Any(ok => !ok))
+                        throw new Exception("进度回调不连续: " + string.Join(",", pcts));
+                    Console.WriteLine($"进度回调: {pcts.Count} 次, 2% → 100% 单调递增");
+                    Console.WriteLine(res.Summary);
+                    var st2 = NupCore.Analyze(dst);
+                    var r2 = NupCore.Resolve(st2);
+                    Console.WriteLine($"写入后读取: name='{r2.Name}' ({r2.NameSource}) publisher='{r2.Publisher}' version='{r2.DisplayVersion}'");
+                    if (st2.BaseIndex != 0 || st2.NewestIndex != 1) throw new Exception("写入后角色变化");
+                    if (r2.Name != opt.NewName || r2.NameSource != "pkg1 TLV0002 name[14]") throw new Exception("写入后有效名称不对");
+                    if (st2.Pkgs[1].Pkg.Version != 0x30001) throw new Exception("newest 版本未更新");
+                    if (NupCore.CStr(st2.Pkgs[0].NameText == null ? new byte[1] : System.Text.Encoding.UTF8.GetBytes(st2.Pkgs[0].NameText), 0, 100) != "HWAoI")
+                        throw new Exception("pkg0 不应被改动");
+                    if (!NupCore.Inspect(tmp).TocShaOk) throw new Exception("源样本被改动");
+                    Console.WriteLine("PASS: 多 pkg 自动选 newest / donor 合成 / 0005 同步 / 其他 pkg 不动");
+
+                    // 场景 2：base 有真 NACP，newest 无 NACP → 写入 newest 时应继承 donor 的年龄分级/存档配额
+                    var donor = NupCore.BuildNacp("Base Name", "BasePub", "1.0.0", null);
+                    donor[0x3040] = 0xAB; donor[0x305F] = 0xCD;
+                    NupCore.PutU64(donor, 0x3080, 123456789ul);
+                    byte[] meta0b = TlvBuf(0x0002, donor);
+                    byte[] meta1b = System.Linq.Enumerable.Concat(
+                        TlvBuf(0x0005, System.Text.Encoding.UTF8.GetBytes("OldName")),
+                        TlvBuf(0x0009, Localized(("en-us", System.Text.Encoding.UTF8.GetBytes("Old English")),
+                                                  ("zh-hans", System.Text.Encoding.UTF8.GetBytes("旧中文"))))).ToArray();
+                    BuildMultiPkgNup(tmp, meta0b, meta1b);
+                    var stB = NupCore.Analyze(tmp);
+                    var rB = NupCore.Resolve(stB);
+                    Console.WriteLine($"场景2 读取: nacp={rB.NacpSource} name='{rB.Name}' ({rB.NameSource})");
+                    if (rB.NacpPkgIndex != 0 || rB.Name != "Base Name") throw new Exception("场景2 读取错误");
+                    NupCore.WriteNewFile(tmp, dst, -1, new NupCore.WriteOptions { NewName = "新名字" },
+                        new Progress<string>(m => Console.WriteLine("  " + m)));
+                    var stB2 = NupCore.Analyze(dst);
+                    var nacpNew = stB2.Pkgs[1].Nacp;
+                    if (nacpNew == null || nacpNew[0x3040] != 0xAB || nacpNew[0x305F] != 0xCD ||
+                        NupCore.U64(nacpNew, 0x3080) != 123456789ul) throw new Exception("donor 字段未继承");
+                    if (stB2.Pkgs[1].NameText != "新名字") throw new Exception("TLV 0005 未同步");
+                    var loc = NupCore.ParseLocalized(stB2.Pkgs[1].Tlvs.First(t => t.Type == 0x0009).Payload);
+                    if (NupCore.CStr(loc.First(e => e.Tag == "zh-hans").Value, 0, 200) != "新名字" ||
+                        NupCore.CStr(loc.First(e => e.Tag == "en-us").Value, 0, 200) != "新名字")
+                        throw new Exception("TLV 0009 未同步");
+                    Console.WriteLine("PASS: donor NACP 继承 / TLV 0005 + 0009 同步");
+                    return 0;
+                }
+
+                if (args.Length >= 1 && args[0] == "test-icon")
+            {
+                string img = args.Length >= 2 ? args[1] : "E:/icon0.png";
+                var r = IconProcessor.Process(img);
+                Console.WriteLine($"图标: {r.Width}x{r.Height} Q{r.Quality} {r.Bytes} 字节 (上限 {IconProcessor.MaxBytes})");
+                Console.WriteLine($"JPEG 头: {r.Jpeg[0]:X2} {r.Jpeg[1]:X2} {r.Jpeg[2]:X2} (应为 FF D8 FF)");
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "test-publisher")
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "nup_pub_test.nup");
+                string dst = Path.Combine(Path.GetTempPath(), "nup_pub_test_edited.nup");
+                BuildMinimalNup(tmp);
+                var names = new string[16];
+                names[0] = "Mewgenics";
+                names[1] = "Mewgenics";
+                var opt = new NupCore.WriteOptions
+                {
+                    NewPublisher = "Nicalis",
+                    LangNames = names,
+                    EnforceSupportedLangNames = true,
+                    SupportedLanguages = 0x3,
+                    ExistingLangNames = new string[16],
+                };
+                NupCore.WriteNewFile(tmp, dst, 0, opt, null);
+                var info = NupCore.Inspect(dst);
+                var nacp = NupCore.ReadTlvs(dst, info.Pkgs[0]).First(t => t.Type == 0x0002).Payload;
+                    for (int i = 0; i < 16; i++)
+                    {
+                        string nm = NupCore.CStr(nacp, i * 0x300, 0x200);
+                        string pb = NupCore.CStr(nacp, i * 0x300 + 0x200, 0x100);
+                        if (i < 2 && (nm != "Mewgenics" || pb != "Nicalis"))
+                            throw new Exception($"槽 {i} 应填名字和发行商，实际 n={nm} p={pb}");
+                        if (i >= 2 && (!string.IsNullOrEmpty(nm) || !string.IsNullOrEmpty(pb)))
+                            throw new Exception($"槽 {i} 应留空，实际 n={nm} p={pb}");
+                    }
+                Console.WriteLine("PASS: 发行商只写入有游戏名的语言槽，其余槽留空");
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "test-write")
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "nup_editor_test.nup");
+                string dst = Path.Combine(Path.GetTempPath(), "nup_editor_test_edited.nup");
+                BuildMinimalNup(tmp);
+                Console.WriteLine($"构造样本: {new FileInfo(tmp).Length} 字节");
+                var info = NupCore.Inspect(tmp);
+                Console.WriteLine($"解析: size={info.Size} tocsha={info.TocShaOk} sizeok={info.SizeOk} pkgs={info.Pkgs.Count}");
+                var tlvs = NupCore.ReadTlvs(tmp, info.Pkgs[0]);
+                Console.WriteLine("原 TLV: " + string.Join(", ", tlvs.Select(t => $"{t.Type:X4}({t.Payload.Length})")));
+
+                var opt = new NupCore.WriteOptions
+                {
+                    NewName = "塞尔达传说 王国之泪",
+                    NewPublisher = "Nintendo",
+                    DisplayVersion = "1.2.0",
+                    IconJpeg = null,
+                };
+                var res = NupCore.WriteNewFile(tmp, dst, 0, opt, new Progress<string>(m => Console.WriteLine("  " + m)));
+                Console.WriteLine("写入结果:\n" + res.Summary);
+                Console.WriteLine("源样本校验(未变): " + NupCore.Inspect(tmp).TocShaOk);
+                Console.WriteLine($"输出: {dst}");
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "test-full")
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "nup_full_test.nup");
+                string dst = Path.Combine(Path.GetTempPath(), "nup_full_test_edited.nup");
+                BuildMinimalNup(tmp);
+                var info0 = NupCore.Inspect(tmp);
+                Console.WriteLine($"构造样本: {new FileInfo(tmp).Length} 字节 tocsha={info0.TocShaOk}");
+
+                // 16 语言：只给 zh-CN(14) 和 en-US(0) 填不同名字
+                var names = new string[16];
+                names[0] = "Zelda English";
+                names[14] = "塞尔达 中文";
+                var pubs = new string[16];
+                pubs[14] = "任天堂";
+
+                var overrides = new System.Collections.Generic.Dictionary<string, string>
+                {
+                    ["startup_user_account"] = "0x1",
+                    ["data_loss_confirmation"] = "0x1",
+                    ["video_capture"] = "0x2",
+                    ["presence_group_id"] = "0x04003F40232DE001",
+                    ["save_owner"] = "placeholder", // 故意用错 key，应被拒绝
+                };
+                overrides.Remove("save_owner");
+                overrides["save_data_owner_id"] = "0x04003F40232DE002";
+                overrides["temporary_storage"] = "0x8000000";
+
+                var opt = new NupCore.WriteOptions
+                {
+                    NewName = "基础名",
+                    NewPublisher = "BasePub",
+                    DisplayVersion = "2.0.0",
+                    LangNames = names,
+                    LangPublishers = pubs,
+                    NacpOverrides = overrides,
+                    PkgVersion = 0x20000,          // 版本覆盖
+                    PkgTitleId = 0x04003F40232DE999, // title id 覆盖 → UUID 应变化
+                    PkgKind = 0,
+                };
+                var res = NupCore.WriteNewFile(tmp, dst, 0, opt, new Progress<string>(m => Console.WriteLine("  " + m)));
+                Console.WriteLine("写入结果:\n" + res.Summary);
+
+                var info = NupCore.Inspect(dst);
+                Console.WriteLine($"输出校验: tocsha={info.TocShaOk} sizeok={info.SizeOk}");
+                var p = info.Pkgs[0];
+                Console.WriteLine($"pkg: title=0x{p.TitleId:X16} ver=0x{p.Version:X} kind={p.Kind}");
+                var tlvs = NupCore.ReadTlvs(dst, p);
+                var nacp = tlvs.First(t => t.Type == 0x0002).Payload;
+                Console.WriteLine($"NACP len={nacp.Length}");
+                foreach (var f in NupCore.NacpFields)
+                    Console.WriteLine($"  {f.Key,-24} = {NupCore.GetFieldString(nacp, f)}");
+                Console.WriteLine($"name[0]={NupCore.CStr(nacp,0,0x200)} | name[14]={NupCore.CStr(nacp,14*0x300,0x200)} | pub[14]={NupCore.CStr(nacp,14*0x300+0x200,0x100)}");
+                Console.WriteLine($"源样本 TOC(未变): {NupCore.Inspect(tmp).TocShaOk}");
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "test-foldermeta")
+            {
+                string root = Path.Combine(Path.GetTempPath(), "nup_foldermeta_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                string src = Path.Combine(root, "src");
+                string outNup = Path.Combine(root, "packed.nup");
+                try
+                {
+                    Directory.CreateDirectory(Path.Combine(src, "base", "exefs"));
+                    Directory.CreateDirectory(Path.Combine(src, "base", "romfs"));
+                    Directory.CreateDirectory(Path.Combine(src, "base", "control"));
+                    var oldNacp = new byte[0x4000];
+                    System.Text.Encoding.UTF8.GetBytes("Old Game").CopyTo(oldNacp, 0);
+                    System.Text.Encoding.UTF8.GetBytes("OldPub").CopyTo(oldNacp, 0x200);
+                    System.Text.Encoding.ASCII.GetBytes("1.0.0").CopyTo(oldNacp, 0x3060);
+                    var oldIcon = new byte[512]; oldIcon[0] = 0xFF; oldIcon[1] = 0xD8; oldIcon[2] = 0xFF;
+                    File.WriteAllBytes(Path.Combine(src, "base", "exefs", "main"), new byte[] { 1, 2, 3, 4 });
+                    File.WriteAllBytes(Path.Combine(src, "base", "romfs", "a.bin"), new byte[] { 9, 9, 9 });
+                    File.WriteAllBytes(Path.Combine(src, "base", "control", "control.nacp"), oldNacp);
+                    File.WriteAllBytes(Path.Combine(src, "base", "control", "icon.jpg"), oldIcon);
+                    string manifest = "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"04009B802881A000\",\"version\":0,\"kind\":0,\"flags\":0,\"metadata\":[[2,\"" +
+                        Convert.ToBase64String(oldNacp) + "\"],[3,\"" + Convert.ToBase64String(oldIcon) + "\"],[4,\"" +
+                        Convert.ToBase64String(System.Text.Encoding.ASCII.GetBytes("1.0.0")) + "\"]]}]}";
+                    File.WriteAllText(Path.Combine(src, "nup-manifest.json"), manifest);
+
+                    var specs = NupArchive.ReadFolderPackages(src);
+                    if (specs.Count != 1 || specs[0].Tlvs.Count != 3) throw new Exception("文件夹元数据读取失败");
+                    var pkgs = new List<PkgRecord> { new PkgRecord
+                    {
+                        TitleId = specs[0].TitleId, Version = specs[0].Version, Kind = specs[0].Kind, Flags = specs[0].Flags,
+                        Exefs = 0, Romfs = 0,
+                    } };
+                    var st = NupCore.AnalyzeMeta(pkgs, specs.Select(s => s.Tlvs).ToList());
+                    var resolved = NupCore.Resolve(st);
+                    if (resolved.Name != "Old Game" || resolved.Publisher != "OldPub" || resolved.DisplayVersion != "1.0.0" || resolved.Icon == null)
+                        throw new Exception($"初始信息解析不符: {resolved.Summary()}");
+                    Console.WriteLine("读取文件夹: " + resolved.Summary().Replace("\n", " | "));
+
+                    var newIcon = new byte[600]; newIcon[0] = 0xFF; newIcon[1] = 0xD8; newIcon[2] = 0xFF; newIcon[3] = 0xE0;
+                    var opt = new NupCore.WriteOptions
+                    {
+                        NewName = "塞尔达 中文版",
+                        NewPublisher = "任天堂",
+                        DisplayVersion = "2.0.0",
+                        IconJpeg = newIcon,
+                    };
+                    var errs = NupCore.ValidateOptions(opt);
+                    if (errs.Count > 0) throw new Exception("参数校验失败: " + string.Join("; ", errs));
+                    var edited = specs.Select(s => new NupArchive.PkgSpec
+                    {
+                        Rel = s.Rel, TitleId = s.TitleId, Version = s.Version, Kind = s.Kind, Flags = s.Flags,
+                        Tlvs = s.Tlvs.Select(t => new Tlv(t.Type, (byte[])t.Payload.Clone())).ToList(),
+                    }).ToList();
+                    byte[] nacp = NupCore.ApplyMetaOptions(edited[0].Tlvs, opt, resolved.Nacp, "2.0.0", edited[0].TitleId);
+                    var overrides = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        [Path.Combine(src, "base", "control", "control.nacp")] = nacp,
+                        [Path.Combine(src, "base", "control", "icon.jpg")] = newIcon,
+                    };
+                    var packRes = NupArchive.Pack(src, outNup, new PackOptions
+                    {
+                        Level = 3, Verify = true,
+                        PkgSpecsOverride = edited, FileOverrides = overrides,
+                    });
+                    Console.WriteLine($"压制完成: {packRes.Size:N0} 字节, {packRes.Files} 文件");
+
+                    using (var ar = NupArchive.Open(outNup))
+                    {
+                        ar.Verify();
+                        var tlvs = ar.Packages[0].Tlvs;
+                        var gotNacp = tlvs.First(t => t.Type == 0x0002).Payload;
+                        var gotIcon = tlvs.First(t => t.Type == 0x0003).Payload;
+                        var gotVer = System.Text.Encoding.UTF8.GetString(tlvs.First(t => t.Type == 0x0004).Payload);
+                        if (NupCore.CStr(gotNacp, 0, 0x200) != "塞尔达 中文版" ||
+                            NupCore.CStr(gotNacp, 0x200, 0x100) != "任天堂" ||
+                            NupCore.CStr(gotNacp, 0x3060, 0x10) != "2.0.0" || gotVer != "2.0.0")
+                            throw new Exception("压制后 TLV 元数据不正确");
+                        if (!gotIcon.SequenceEqual(newIcon)) throw new Exception("压制后 TLV 图标不正确");
+                        var treeNacp = ar.Files[ar.Packages[0].Files["control/control.nacp"]];
+                        var treeIcon = ar.Files[ar.Packages[0].Files["control/icon.jpg"]];
+                        using (var ms = new MemoryStream())
+                        {
+                            ar.CopyFileTo(treeNacp.Index, ms);
+                            if (!ms.ToArray().SequenceEqual(nacp)) throw new Exception("树内 control.nacp 未同步修改");
+                        }
+                        using (var ms = new MemoryStream())
+                        {
+                            ar.CopyFileTo(treeIcon.Index, ms);
+                            if (!ms.ToArray().SequenceEqual(newIcon)) throw new Exception("树内 control/icon.jpg 未同步修改");
+                        }
+                    }
+                    if (!File.ReadAllBytes(Path.Combine(src, "base", "control", "control.nacp")).SequenceEqual(oldNacp) ||
+                        !File.ReadAllBytes(Path.Combine(src, "base", "control", "icon.jpg")).SequenceEqual(oldIcon))
+                        throw new Exception("源文件夹被改动（应只读）");
+
+                    // 无 manifest 的目录布局：从 control 文件解析
+                    File.Delete(Path.Combine(src, "nup-manifest.json"));
+                    var specs2 = NupArchive.ReadFolderPackages(src);
+                    var st2 = NupCore.AnalyzeMeta(new[] { new PkgRecord { TitleId = specs2[0].TitleId, Exefs = 0, Romfs = 0 } },
+                        specs2.Select(s => s.Tlvs).ToList());
+                    var r2 = NupCore.Resolve(st2);
+                    if (r2.Name != "Old Game" || r2.DisplayVersion != "1.0.0")
+                        throw new Exception("无 manifest 布局解析失败: " + r2.Summary());
+                    Console.WriteLine("无 manifest 布局: " + r2.Summary().Replace("\n", " | "));
+                    Console.WriteLine("PASS: 首页双模式文件夹元数据读取 / 修改 / 内存覆盖压制 / 源目录只读");
+                    return 0;
+                }
+                finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+            }
+
+            // 默认：只读解析真实 nup
+            string real = args.Length >= 1 ? args[0] : "E:/Switch2/Hyrule_Warriors_Age_of_Imprisonment.nup";
+            Console.WriteLine($"只读解析: {real}");
+            var n = NupCore.Inspect(real);
+            Console.WriteLine($"大小 {n.Size / (1024.0*1024*1024):F2} GB; TOC SHA {(n.TocShaOk?"OK":"FAIL")}; 大小字段 {(n.SizeOk?"OK":"FAIL")}; pkgs={n.Pkgs.Count}");
+            for (int i = 0; i < n.Pkgs.Count; i++)
+            {
+                var p = n.Pkgs[i];
+                var t = NupCore.ReadTlvs(real, p);
+                Console.WriteLine($"  pkg{i}: {p.TitleId:X16} kind={p.Kind} ver=0x{p.Version:X} TLV=[{string.Join(", ", t.Select(x=>$"{x.Type:X4}({x.Payload.Length}B)"))}]");
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine("ERROR: " + ex);
+            return 1;
+        }
+    }
+}

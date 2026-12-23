@@ -1,0 +1,1300 @@
+// NUP v1 full archive reader / extractor / packer (native C#, streaming).
+// Reference: NSP-Box-main/src/nup_format.py + switch-nup-repair/scripts/nup_unpack_dump.py + lz4blk.py.
+// Key differences from NSP-Box 4.0.0:
+//   * zstd extents are decoded as streaming (possibly multi-frame) zstd, validated by
+//     the FILE record's uncompressed SHA-256; NSP-Box's single-frame assertion falsely
+//     rejects real multi-frame extents (e.g. AoI CN FILE #3).
+//   * codec 2 (LZ4B / raw LZ4 block) is supported for extraction.
+// Source .nup is always opened read-only; pack writes to a .partial file and commits
+// only after full verification.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using ZstdSharp;
+
+namespace NupEditor
+{
+    public sealed class ArchiveProgress
+    {
+        public string Stage;
+        public int Percent;
+        public string Detail;
+    }
+
+    public sealed class ExtractOptions
+    {
+        public List<int> PackageIndexes;   // null = 全部 pkg
+        public bool IncludeControl = true; // 导出 control/control.nacp 与 control/icon.jpg
+        public bool SkipExefs = false;
+        public bool SkipRomfs = false;
+    }
+
+    public sealed class PackOptions
+    {
+        public int Level = 3;              // 1=Fast 3=Balanced 9=Smaller
+        public bool LargeRaw = true;       // >256 MiB 不压缩
+        public bool Verify = true;         // 提交前全量复验
+
+        // 内存态元数据覆盖：由「基础信息」页读取文件夹后传入，源文件夹保持只读不动。
+        public List<NupArchive.PkgSpec> PkgSpecsOverride;  // 非 null 时替代 ReadFolderPackages 的结果
+        public Dictionary<string, byte[]> FileOverrides;   // 文件绝对路径 -> 内存字节（仅覆盖已存在的树内文件）
+    }
+
+    public sealed class ArchiveResult
+    {
+        public string OutputPath;
+        public long Size;
+        public long SourceSize;
+        public int Packages;
+        public int Files;
+        public int Duplicates;
+        public List<string> Lines = new List<string>();
+    }
+
+    public sealed class ArchivePkg
+    {
+        public int Index;
+        public ulong TitleId;
+        public uint Version;
+        public byte Kind, Flags;
+        public uint Root, Exefs, Romfs;
+        public ulong MetaOffset;
+        public uint MetaSize;
+        public List<Tlv> Tlvs = new List<Tlv>();
+        public Dictionary<string, int> Files = new Dictionary<string, int>(StringComparer.Ordinal); // posix path -> file index
+        public List<string> Directories = new List<string>();
+
+        public string KindName => Kind == 0 ? "base" : Kind == 1 ? "update" : Kind == 2 ? "addon"
+                                : Kind == 3 ? "addon_update" : Kind == 4 ? "system" : "other";
+        public string FolderPath => Kind == 0 ? "base"
+            : Kind == 1 ? "updates/" + Version.ToString(CultureInfo.InvariantCulture)
+            : Kind == 2 ? "dlc/" + TitleId.ToString("X16") + "/" + Version.ToString(CultureInfo.InvariantCulture)
+            : KindName + "/" + TitleId.ToString("X16") + "/" + Version.ToString(CultureInfo.InvariantCulture);
+    }
+
+    public sealed class ArchiveFile
+    {
+        public int Index;
+        public string Name;
+        public ulong Size, Offset, Stored;
+        public byte[] Sha;
+        public byte Codec;                 // 0=raw 1=zstd 2=LZ4B/raw-LZ4
+    }
+
+    public sealed class NupArchive : IDisposable
+    {
+        public const uint None = 0xFFFFFFFF;
+        private const int Block = 1 << 20;
+        private const long LargeFile = 256L << 20;
+        private const long MaxLz4Blob = 1L << 30;
+        private const int MaxToc = 256 << 20;
+        private const int MaxMeta = 32 << 20;
+        private const int FingerprintLen = 64 * 1024;
+        private const uint FileFlag = 0x80000000; // 构造期间标记文件子节点，最终映射到 dirs.Count + fileIndex
+        private static readonly HashSet<string> WinReserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        };
+
+        private readonly FileStream _fs;
+        private bool _disposed;
+
+        public string Path { get; }
+        public long Size { get; }
+        public byte[] Uuid { get; private set; }
+        public ulong BlobOffset { get; private set; }
+        public List<ArchivePkg> Packages { get; } = new List<ArchivePkg>();
+        public List<ArchiveFile> Files { get; } = new List<ArchiveFile>();
+        public long UncompressedTotal { get; private set; }
+
+        private NupArchive(string path)
+        {
+            Path = System.IO.Path.GetFullPath(path);
+            _fs = new FileStream(Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, Block, FileOptions.RandomAccess);
+            Size = _fs.Length;
+        }
+
+        public static NupArchive Open(string path, CancellationToken ct = default)
+        {
+            var ar = new NupArchive(path);
+            try { ar.Parse(ct); return ar; }
+            catch { ar.Dispose(); throw; }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _fs.Dispose();
+        }
+
+        private static void Check(CancellationToken ct)
+        {
+            if (ct.IsCancellationRequested) throw new OperationCanceledException("操作已取消");
+        }
+
+        private static void Require(bool cond, string msg)
+        {
+            if (!cond) throw new InvalidDataException(msg);
+        }
+
+        private static long Align(long n) => (n + 15) / 16 * 16;
+        private static ulong Align(ulong n) => (n + 15) / 16 * 16;
+
+        private static void SafeName(string name, bool root = false)
+        {
+            if (name == null) throw new InvalidDataException("归档中出现空文件名");
+            if (root)
+            {
+                if (name != "") throw new InvalidDataException("根包名不为空");
+                return;
+            }
+            if (name.Length == 0 || name == "." || name == ".." ||
+                name.IndexOfAny(new[] { '/', '\\', '\0', '<', '>', '"', ':', '|', '?', '*' }) >= 0)
+                throw new InvalidDataException("归档中包含不安全的文件名: " + name);
+            if (name[name.Length - 1] == '.' || name[name.Length - 1] == ' ')
+                throw new InvalidDataException("文件名不能以空格或点结尾: " + name);
+            string stem = name.Split('.')[0].ToUpperInvariant();
+            if (WinReserved.Contains(stem))
+                throw new InvalidDataException("归档中包含 Windows 保留文件名: " + name);
+        }
+
+        private byte[] ReadAt(ulong off, int size)
+        {
+            Require(off <= (ulong)Size && size <= Size - (long)off, "归档读取范围越界");
+            _fs.Position = (long)off;
+            var b = new byte[size];
+            _fs.ReadExactly(b, 0, size);
+            return b;
+        }
+
+        private void Parse(CancellationToken ct)
+        {
+            Check(ct);
+            byte[] sb = ReadAt(0, 0x80);
+            Require(Encoding.ASCII.GetString(sb, 0, 4) == "NUP\u0001", "不是 NUP v1 文件");
+            ushort headerSize = BitConverter.ToUInt16(sb, 4);
+            ushort version = BitConverter.ToUInt16(sb, 6);
+            ulong tocOff = BitConverter.ToUInt64(sb, 0x08);
+            ulong tocSize = BitConverter.ToUInt64(sb, 0x10);
+            byte[] tocSha = sb.Skip(0x18).Take(0x20).ToArray();
+            BlobOffset = BitConverter.ToUInt64(sb, 0x38);
+            ulong fileSize = BitConverter.ToUInt64(sb, 0x40);
+            uint pkgCount = BitConverter.ToUInt32(sb, 0x48);
+            uint sbFlags = BitConverter.ToUInt32(sb, 0x4C);
+            Uuid = sb.Skip(0x50).Take(0x10).ToArray();
+            Require(headerSize >= 128 && version >= 1 && tocOff == headerSize && sbFlags == 0, "不支持的 NUP superblock");
+            for (int i = 0x60; i < 0x80; i++) Require(sb[i] == 0, "superblock 保留字段非零");
+            Require(fileSize == (ulong)Size && tocSize >= 0x30 && tocSize <= MaxToc, "NUP 大小或 TOC 长度无效");
+            Require(BlobOffset % 16 == 0 && BlobOffset >= tocOff + tocSize && BlobOffset <= fileSize, "NUP blob 偏移无效");
+            Require(pkgCount > 0 && pkgCount <= 4096, "NUP pkg 数量无效");
+
+            byte[] toc = ReadAt(tocOff, (int)tocSize);
+            Require(Sha256(toc).SequenceEqual(tocSha), "TOC SHA-256 校验失败");
+            Require(Encoding.ASCII.GetString(toc, 0, 4) == "TOC\u0001", "TOC 魔数无效");
+            uint readPkgs = BitConverter.ToUInt32(toc, 4);
+            uint dirCount = (uint)BitConverter.ToUInt64(toc, 8);
+            uint fileCount = (uint)BitConverter.ToUInt64(toc, 16);
+            uint poolOff = (uint)BitConverter.ToUInt64(toc, 24);
+            uint poolSize = (uint)BitConverter.ToUInt64(toc, 32);
+            Require(BitConverter.ToUInt64(toc, 40) == 0 && readPkgs == pkgCount, "TOC 头无效");
+            long arrays = 0x30L + (long)pkgCount * 0x40 + (long)dirCount * 0x18 + (long)fileCount * 0x50;
+            Require(arrays <= poolOff && poolOff <= tocSize && poolSize <= tocSize - poolOff &&
+                    (poolOff - arrays) % 4 == 0, "TOC 数组与名称池范围无效");
+            int slots = (int)((poolOff - arrays) / 4);
+            string pool = Encoding.UTF8.GetString(toc, (int)poolOff, (int)poolSize);
+            string Name(uint off, uint len, bool root = false)
+            {
+                Require(off <= poolSize && len <= poolSize - off, "名称池偏移越界");
+                string s = pool.Substring((int)off, (int)len);
+                SafeName(s, root);
+                return s;
+            }
+
+            var regions = new List<(ulong Start, ulong End, string Tag)>();
+            int at = 0x30;
+            for (int i = 0; i < (int)pkgCount; i++)
+            {
+                Check(ct);
+                int r = at + i * 0x40;
+                ulong tid = BitConverter.ToUInt64(toc, r);
+                uint root = BitConverter.ToUInt32(toc, r + 0x08);
+                uint exefs = BitConverter.ToUInt32(toc, r + 0x0C);
+                uint romfs = BitConverter.ToUInt32(toc, r + 0x10);
+                uint ver = BitConverter.ToUInt32(toc, r + 0x14);
+                byte kind = toc[r + 0x18], flags = toc[r + 0x19];
+                Require(BitConverter.ToUInt16(toc, r + 0x1A) == 0 && BitConverter.ToUInt32(toc, r + 0x1C) == 0, "pkg 保留字段非零");
+                ulong metaOff = BitConverter.ToUInt64(toc, r + 0x20);
+                uint metaSize = BitConverter.ToUInt32(toc, r + 0x28);
+                Require(BitConverter.ToUInt64(toc, r + 0x30) == 0, "pkg 保留字段非零");
+                for (int k = 0x38; k < 0x40; k++) Require(toc[r + k] == 0, "pkg 保留字段非零");
+                Require(root < dirCount && (exefs == None || exefs < dirCount) && (romfs == None || romfs < dirCount), "pkg 目录索引无效");
+                Require((metaOff == 0) == (metaSize == 0) && metaSize <= MaxMeta, "pkg meta 范围无效");
+                if (metaSize > 0)
+                {
+                    Require(metaOff >= BlobOffset && metaSize <= fileSize - metaOff, "pkg meta 越界");
+                    regions.Add((metaOff, metaOff + metaSize, "meta" + i));
+                }
+                var pkg = new ArchivePkg
+                {
+                    Index = i, TitleId = tid, Version = ver, Kind = kind, Flags = flags,
+                    Root = root, Exefs = exefs, Romfs = romfs, MetaOffset = metaOff, MetaSize = metaSize,
+                    Tlvs = metaSize > 0 ? ReadTlvsFrom(metaOff, metaSize) : new List<Tlv>(),
+                };
+                Packages.Add(pkg);
+            }
+            ValidatePackages();
+            Require(ComputeUuid(Packages).SequenceEqual(Uuid), "UUID 校验失败");
+
+            at += (int)pkgCount * 0x40;
+            var dirs = new List<(string Name, uint First, uint Count)>();
+            for (int i = 0; i < (int)dirCount; i++)
+            {
+                int r = at + i * 0x18;
+                uint no = BitConverter.ToUInt32(toc, r), nl = BitConverter.ToUInt32(toc, r + 4);
+                uint first = BitConverter.ToUInt32(toc, r + 8), count = BitConverter.ToUInt32(toc, r + 12);
+                Require(BitConverter.ToUInt64(toc, r + 16) == 0, "目录保留字段非零");
+                Require(first <= (uint)slots && count <= (uint)slots - first, "目录子项范围无效");
+                dirs.Add((Name(no, nl, Packages.Any(p => p.Root == (uint)i)), first, count));
+            }
+            at += (int)dirCount * 0x18;
+            var extentIds = new Dictionary<(ulong, ulong), (ulong Size, byte[] Sha, byte Codec)>();
+            for (int i = 0; i < (int)fileCount; i++)
+            {
+                Check(ct);
+                int r = at + i * 0x50;
+                uint no = BitConverter.ToUInt32(toc, r), nl = BitConverter.ToUInt32(toc, r + 4);
+                ulong size = BitConverter.ToUInt64(toc, r + 8);
+                ulong off = BitConverter.ToUInt64(toc, r + 16);
+                ulong stored = BitConverter.ToUInt64(toc, r + 24);
+                byte[] sha = toc.Skip(r + 32).Take(0x20).ToArray();
+                byte codec = toc[r + 64];
+                Require(codec <= 2 && toc[r + 65] == 0 && BitConverter.ToUInt16(toc, r + 66) == 0, "未知 codec 或文件标志");
+                for (int k = r + 68; k < r + 80; k++) Require(toc[k] == 0, "文件保留字段非零");
+                if (size == 0)
+                    Require(off == 0 && stored == 0 && codec == 0, "空文件的 extent 无效");
+                else
+                {
+                    Require(off >= BlobOffset && off % 16 == 0 && stored > 0 && stored <= fileSize - off,
+                        $"文件 extent 越界: i={i} off={off} stored={stored} size={size} blobOff={BlobOffset} fileSize={fileSize}");
+                    Require(codec != 0 || stored == size, "raw 文件长度不符");
+                    var key = (off, off + stored);
+                    var props = (size, sha, codec);
+                    Require(!extentIds.TryGetValue(key, out var existing) ||
+                            (existing.Size == size && existing.Codec == codec && existing.Sha.AsSpan().SequenceEqual(sha)),
+                            "共享 extent 属性冲突");
+                    if (!extentIds.ContainsKey(key))
+                    {
+                        extentIds[key] = props;
+                        regions.Add((off, off + stored, "file" + i));
+                    }
+                }
+                Files.Add(new ArchiveFile { Index = i, Name = Name(no, nl), Size = size, Offset = off, Stored = stored, Sha = sha, Codec = codec });
+                UncompressedTotal += (long)size;
+            }
+            at += (int)fileCount * 0x50;
+            regions.Sort((a, b) => a.Start.CompareTo(b.Start));
+            for (int i = 1; i < regions.Count; i++)
+                Require(regions[i - 1].End <= regions[i].Start, "归档内 extent / meta 重叠");
+
+            var children = new uint[slots];
+            for (int i = 0; i < slots; i++) children[i] = BitConverter.ToUInt32(toc, at + i * 4);
+
+            var usedNodes = new HashSet<int>();
+            var usedSlots = new HashSet<int>();
+            foreach (var pkg in Packages)
+            {
+                Check(ct);
+                var dirPaths = new Dictionary<int, string>();
+                void Walk(int node, string prefix, int depth)
+                {
+                    Require(node < dirCount + fileCount && usedNodes.Add(node) && depth < 256, "目录树有环、共享节点或层级过深");
+                    string path = prefix.Length == 0 ? "" : prefix;
+                    dirPaths[node] = path;
+                    if (prefix.Length > 0) pkg.Directories.Add(prefix);
+                    var (_, first, count) = dirs[node];
+                    byte[] prev = null;
+                    for (uint s = first; s < first + count; s++)
+                    {
+                        Require(usedSlots.Add((int)s), "目录子项区间重叠");
+                        uint child = children[s];
+                        Require(child < dirCount + fileCount, "子项节点 ID 无效");
+                        string label = child < dirCount ? dirs[(int)child].Name : Files[(int)(child - dirCount)].Name;
+                        SafeName(label);
+                        byte[] raw = Encoding.UTF8.GetBytes(label);
+                        Require(prev == null || CompareBytes(prev, raw) < 0, "子项名称重复或未排序: " + label);
+                        prev = raw;
+                        string childPath = prefix.Length == 0 ? label : prefix + "/" + label;
+                        if (child < dirCount) Walk((int)child, childPath, depth + 1);
+                        else
+                        {
+                            Require(usedNodes.Add((int)child), "文件节点被共享");
+                            pkg.Files[childPath] = (int)(child - dirCount);
+                        }
+                    }
+                }
+                Walk((int)pkg.Root, "", 0);
+                if (pkg.Exefs != None) Require(dirPaths.TryGetValue((int)pkg.Exefs, out string e) && e == "exefs", "pkg exefs 目录不符");
+                if (pkg.Romfs != None) Require(dirPaths.TryGetValue((int)pkg.Romfs, out string r) && r == "romfs", "pkg romfs 目录不符");
+            }
+            Require(usedNodes.Count == dirCount + fileCount && usedSlots.Count == slots, "存在未引用的目录/文件节点");
+        }
+
+        private void ValidatePackages()
+        {
+            Require(Packages.Count > 0 && Packages.Count <= 4096, "NUP 需要 1–4096 个 pkg");
+            Require(Packages.Count(p => p.Kind == 0) <= 1, "NUP v1 只允许一个 base pkg");
+            var identities = new HashSet<(ulong, uint, byte)>();
+            var basePkg = Packages.FirstOrDefault(p => p.Kind == 0);
+            foreach (var p in Packages)
+            {
+                Require(p.TitleId > 0 && p.Kind < 5, "pkg identity 无效");
+                Require(identities.Add((p.TitleId, p.Version, p.Kind)), "pkg identity 重复");
+                Require(p.Flags <= 1 && (p.Flags == 0 || p.Kind == 1), "pkg flags 无效");
+                Require(p.Kind != 1 || p.Flags == (basePkg == null ? 1 : 0), "update 的 standalone 标志无效");
+                if (basePkg != null && (p.Kind == 1 || p.Kind == 2))
+                    Require(AppIdentity(p.TitleId) == AppIdentity(basePkg.TitleId), "update/DLC 与 base 不属于同一游戏");
+            }
+        }
+
+        // Normalize a pkg Title ID to its S1 application identity (low 13 bits cleared, 0x800 flag cleared).
+        // Switch 2 Edition upgrade bases use the 04...X001 namespace while their DLC (and optional S1 under)
+        // live in 01...X000 (SeedSwap nup.c / switch-nup-repair SKILL.md §8.1), so comparing raw high bits
+        // wrongly rejects healthy S2E archives.
+        private static ulong AppIdentity(ulong tid)
+        {
+            ulong norm = tid & ~0x800UL;
+            if ((norm >> 56) == 0x04)
+                norm = (norm & 0x00FFFFFFFFFFFFFFUL) | 0x0100000000000000UL;
+            return norm & ~0x1FFFUL;
+        }
+
+        private static int CompareBytes(byte[] a, byte[] b)
+        {
+            int n = Math.Min(a.Length, b.Length);
+            for (int i = 0; i < n; i++)
+            {
+                if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+            }
+            return a.Length.CompareTo(b.Length);
+        }
+
+        private List<Tlv> ReadTlvsFrom(ulong off, uint size)
+        {
+            byte[] mb = ReadAt(off, (int)size);
+            var list = new List<Tlv>();
+            int o = 0;
+            while (o + 8 <= mb.Length)
+            {
+                ushort t = BitConverter.ToUInt16(mb, o);
+                ushort res = BitConverter.ToUInt16(mb, o + 2);
+                uint sz = BitConverter.ToUInt32(mb, o + 4);
+                Require(res == 0 && sz <= mb.Length - o - 8, "pkg meta TLV 损坏 @" + o);
+                if (t == 0 && sz == 0) break;
+                list.Add(new Tlv(t, mb.Skip(o + 8).Take((int)sz).ToArray()));
+                o += 8 + (int)sz;
+            }
+            return list;
+        }
+
+        private static byte[] Sha256(byte[] data)
+        {
+            using var sha = SHA256.Create();
+            return sha.ComputeHash(data);
+        }
+
+        public static byte[] ComputeUuid(IEnumerable<ArchivePkg> pkgs)
+        {
+            using var ms = new MemoryStream();
+            foreach (var p in pkgs)
+            {
+                ms.Write(BitConverter.GetBytes(p.TitleId));
+                ms.Write(BitConverter.GetBytes(p.Version));
+                ms.WriteByte(p.Kind);
+            }
+            return Sha256(ms.ToArray()).Take(0x10).ToArray();
+        }
+
+        // 只读打开单个文件的数据流（自动解码 codec 0/1/2；zstd 支持多帧）
+        public Stream OpenFile(int index)
+        {
+            var f = Files[index];
+            if (f.Size == 0) return new MemoryStream(Array.Empty<byte>(), false);
+            var slice = new SliceStream(_fs, (long)f.Offset, (long)f.Stored);
+            if (f.Codec == 0) return slice;
+            if (f.Codec == 1)
+            {
+                try { return new DecompressionStream(slice, leaveOpen: false); }
+                catch { slice.Dispose(); throw; }
+            }
+            slice.Dispose();
+            Require(f.Stored <= MaxLz4Blob, "LZ4 extent 超过 1 GiB 缓存上限");
+            byte[] compressed = ReadAt(f.Offset, (int)f.Stored);
+            byte[] raw = Lz4Decoder.DecompressRecord(compressed, (int)f.Size);
+            return new MemoryStream(raw, false);
+        }
+
+        // 流式写出单个文件并逐字节校验解压后大小与 SHA-256
+        public long CopyFileTo(int index, Stream destination, CancellationToken ct = default)
+        {
+            var f = Files[index];
+            using var src = OpenFile(index);
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buf = new byte[Block];
+            long total = 0;
+            int n;
+            while ((n = src.Read(buf, 0, buf.Length)) > 0)
+            {
+                Check(ct);
+                total += n;
+                Require(total <= (long)f.Size, $"文件解压后超过声明大小: {f.Name}");
+                sha.AppendData(buf, 0, n);
+                destination.Write(buf, 0, n);
+            }
+            Require(total == (long)f.Size && sha.GetHashAndReset().SequenceEqual(f.Sha),
+                $"文件 SHA-256 或大小校验失败: {f.Name}");
+            return total;
+        }
+
+        public void Verify(IProgress<ArchiveProgress> progress = null, CancellationToken ct = default)
+        {
+            var seen = new HashSet<(ulong, ulong)>();
+            long done = 0;
+            foreach (var f in Files)
+            {
+                Check(ct);
+                if (f.Size == 0) continue;
+                var key = (f.Offset, f.Stored);
+                if (!seen.Add(key)) { done += (long)f.Size; continue; }
+                CopyFileTo(f.Index, Stream.Null, ct);
+                done += (long)f.Size;
+                Report(progress, 80 + (int)(19.0 * done / Math.Max(1, UncompressedTotal)), "全量校验", f.Name);
+            }
+            Report(progress, 99, "全量校验", "校验完成");
+        }
+
+        private static void Report(IProgress<ArchiveProgress> progress, int pct, string stage, string detail = null)
+        {
+            progress?.Report(new ArchiveProgress { Percent = Math.Max(0, Math.Min(100, pct)), Stage = stage, Detail = detail });
+        }
+
+        // ==================== 解包 ====================
+        public static ArchiveResult Extract(string nupPath, string outDir, ExtractOptions opt = null,
+            IProgress<ArchiveProgress> progress = null, CancellationToken ct = default)
+        {
+            opt ??= new ExtractOptions();
+            string fullOut = System.IO.Path.GetFullPath(outDir);
+            Require(!Directory.Exists(fullOut), "目标文件夹已存在，解包不会覆盖已有文件");
+            string parent = System.IO.Path.GetDirectoryName(fullOut);
+            Directory.CreateDirectory(parent);
+            string stage = System.IO.Path.Combine(parent, "." + System.IO.Path.GetFileName(fullOut) + ".partial-" + Guid.NewGuid().ToString("N").Substring(0, 10));
+            try
+            {
+                Report(progress, 1, "解析 NUP 结构", nupPath);
+                using var ar = Open(nupPath, ct);
+                var selected = opt.PackageIndexes ?? Enumerable.Range(0, ar.Packages.Count).ToList();
+                Require(selected.Count > 0 && selected.Distinct().Count() == selected.Count &&
+                        selected.All(i => i >= 0 && i < ar.Packages.Count), "pkg 选择无效");
+                var chosen = selected.Select(i => ar.Packages[i]).ToList();
+                Require(chosen.Select(p => p.FolderPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() == chosen.Count,
+                    "选中的 pkg 解包路径冲突");
+
+                long total = 0;
+                foreach (var p in chosen)
+                    foreach (var kv in p.Files)
+                    {
+                        if (SkipByOption(kv.Key, opt)) continue;
+                        total += (long)ar.Files[kv.Value].Size;
+                    }
+                CheckFreeSpace(parent, total + (32L << 20));
+
+                Directory.CreateDirectory(stage);
+                var manifest = new List<object>();
+                long done = 0;
+                int fileCount = 0;
+                foreach (var pkg in chosen)
+                {
+                    Check(ct);
+                    string rel = pkg.FolderPath;
+                    string baseDir = System.IO.Path.Combine(stage, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                    Directory.CreateDirectory(baseDir);
+                    var collisions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string item in pkg.Directories.Concat(pkg.Files.Keys))
+                    {
+                        foreach (string part in item.Split('/')) SafeName(part);
+                        Require(collisions.Add(item), "大小写冲突的路径无法解压: " + item);
+                    }
+                    foreach (string dir in pkg.Directories.OrderBy(x => x.Length))
+                    {
+                        Check(ct);
+                        Directory.CreateDirectory(System.IO.Path.Combine(baseDir, dir.Replace('/', System.IO.Path.DirectorySeparatorChar)));
+                    }
+                    foreach (var kv in pkg.Files.OrderBy(x => x.Key, StringComparer.Ordinal))
+                    {
+                        Check(ct);
+                        if (SkipByOption(kv.Key, opt)) continue;
+                        string target = System.IO.Path.Combine(baseDir, kv.Key.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target));
+                        using (var outFile = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, Block))
+                        {
+                            long written = ar.CopyFileTo(kv.Value, outFile, ct);
+                            outFile.Flush(true);
+                            done += written;
+                            fileCount++;
+                            Report(progress, 2 + (int)(95.0 * done / Math.Max(1, total)), "解包并校验文件",
+                                $"{rel}/{kv.Key} ({written / (1024.0 * 1024):F1} MiB)");
+                        }
+                    }
+                    if (opt.IncludeControl)
+                    {
+                        ExportTlv(pkg, baseDir, "control/control.nacp", 0x0002, pkg.Files.Keys);
+                        ExportTlv(pkg, baseDir, "control/icon.jpg", 0x0003, pkg.Files.Keys);
+                    }
+                    manifest.Add(new
+                    {
+                        path = rel,
+                        title_id = pkg.TitleId.ToString("X16"),
+                        version = pkg.Version,
+                        kind = pkg.Kind,
+                        flags = pkg.Flags,
+                        metadata = pkg.Tlvs.Select(t => new object[] { t.Type, Convert.ToBase64String(t.Payload) }).ToArray(),
+                    });
+                }
+                string manifestJson = JsonSerializer.Serialize(new { format = "NupEditor NUP extraction v1", packages = manifest },
+                    new JsonSerializerOptions { WriteIndented = true });
+                File.WriteAllText(System.IO.Path.Combine(stage, "nup-manifest.json"), manifestJson, new UTF8Encoding(false));
+                Directory.Move(stage, fullOut);
+                stage = null;
+                Report(progress, 100, "解包完成", fullOut);
+                return new ArchiveResult
+                {
+                    OutputPath = fullOut, Size = total, SourceSize = total,
+                    Packages = chosen.Count, Files = fileCount,
+                    Lines = new List<string>
+                    {
+                        "══ 解包完成 ══",
+                        $"输出文件夹: {fullOut}",
+                        $"pkg 数: {chosen.Count}  文件数: {fileCount}  解压总量: {total:N0} 字节 ({total / (1024.0 * 1024 * 1024):F2} GB)",
+                        "逐文件 SHA-256 校验通过；nup-manifest.json 已保存全部 meta TLV。",
+                        "OK — 已完成，源文件只读未改动",
+                    },
+                };
+            }
+            finally
+            {
+                if (stage != null && Directory.Exists(stage)) Directory.Delete(stage, true);
+            }
+        }
+
+        private static bool SkipByOption(string path, ExtractOptions opt)
+        {
+            string top = path.Split('/')[0];
+            return top == "exefs" && opt.SkipExefs || top == "romfs" && opt.SkipRomfs;
+        }
+
+        private static void ExportTlv(ArchivePkg pkg, string baseDir, string name, ushort type, IEnumerable<string> treePaths)
+        {
+            if (treePaths.Contains(name, StringComparer.Ordinal)) return;
+            var t = pkg.Tlvs.FirstOrDefault(x => x.Type == type && x.Payload.Length > 0);
+            if (t == null) return;
+            string dest = System.IO.Path.Combine(baseDir, name.Replace('/', System.IO.Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest));
+            File.WriteAllBytes(dest, t.Payload);
+        }
+
+        // ==================== 压制 ====================
+        public static ArchiveResult Pack(string folder, string outputNup, PackOptions opt = null,
+            IProgress<ArchiveProgress> progress = null, CancellationToken ct = default)
+        {
+            opt ??= new PackOptions();
+            Require(opt.Level == 1 || opt.Level == 3 || opt.Level == 9, "压缩档位只能是 1 / 3 / 9");
+            string fullIn = System.IO.Path.GetFullPath(folder);
+            string fullOut = System.IO.Path.GetFullPath(outputNup);
+            Require(Directory.Exists(fullIn), "源文件夹不存在: " + fullIn);
+            Require(fullOut.EndsWith(".nup", StringComparison.OrdinalIgnoreCase), "输出文件必须以 .nup 结尾");
+            Require(!File.Exists(fullOut), "输出文件已存在，压制不会覆盖已有文件");
+            string outParent = System.IO.Path.GetDirectoryName(fullOut);
+            Directory.CreateDirectory(outParent);
+            string temp = System.IO.Path.Combine(outParent, "." + System.IO.Path.GetFileName(fullOut) + ".partial-" + Guid.NewGuid().ToString("N").Substring(0, 10));
+
+            try
+            {
+                Report(progress, 1, "扫描文件夹", fullIn);
+                var pkgSpecs = opt.PkgSpecsOverride ?? ReadFolderPackages(fullIn);
+                Require(pkgSpecs.Count > 0, "未找到可压制的 pkg 文件夹（base / updates/<ver> / dlc/<tid>/<ver>）");
+
+                // 构造目录树与名称池
+                var pool = new MemoryStream();
+                var nameMap = new Dictionary<string, (uint Off, uint Len)>(StringComparer.Ordinal);
+                uint Intern(string name)
+                {
+                    byte[] b = Encoding.UTF8.GetBytes(name);
+                    if (!nameMap.TryGetValue(name, out var v))
+                    {
+                        v = ((uint)pool.Length, (uint)b.Length);
+                        nameMap[name] = v;
+                        pool.Write(b, 0, b.Length);
+                    }
+                    return v.Off;
+                }
+
+                var dirs = new List<(uint NameOff, uint NameLen, int First, int Count)>();
+                var files = new List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec)>();
+                var children = new List<uint>();
+                var roots = new List<int>();
+                // 内存覆盖的数据源：仅用于「基础信息」页修改后的 control 文件，源文件夹本身不写入
+                byte[] MemOf(string fullPath) =>
+                    opt.FileOverrides != null && opt.FileOverrides.TryGetValue(fullPath, out var b) ? b : null;
+
+                IEnumerable<(byte[] Buf, int Len)> Chunks(string fullPath, ulong size)
+                {
+                    var mem = MemOf(fullPath);
+                    if (mem != null)
+                    {
+                        Check(ct);
+                        yield return (mem, mem.Length);
+                        yield break;
+                    }
+                    using var inp = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, Block);
+                    byte[] buf = new byte[Block];
+                    long read = 0;
+                    int n;
+                    while ((n = inp.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        Check(ct);
+                        read += n;
+                        Require(read <= (long)size, "源文件在压制期间变大: " + fullPath);
+                        yield return (buf, n);
+                    }
+                    Require(read == (long)size, "源文件在压制期间变小: " + fullPath);
+                }
+
+                foreach (var spec in pkgSpecs)
+                {
+                    Check(ct);
+                    string pkgDir = System.IO.Path.Combine(fullIn, spec.Rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                    Require(Directory.Exists(pkgDir), "pkg 文件夹不存在: " + spec.Rel);
+                    var tree = new Node { IsDir = true };
+                    foreach (string d in Directory.EnumerateDirectories(pkgDir, "*", SearchOption.AllDirectories))
+                    {
+                        string rel = RelativePosix(pkgDir, d);
+                        var node = tree;
+                        foreach (string part in rel.Split('/')) { SafeName(part); node = node.GetOrAdd(part, true); }
+                    }
+                    foreach (string f in Directory.EnumerateFiles(pkgDir, "*", SearchOption.AllDirectories))
+                    {
+                        string rel = RelativePosix(pkgDir, f);
+                        string[] parts = rel.Split('/');
+                        foreach (string part in parts) SafeName(part);
+                        var node = tree;
+                        for (int k = 0; k < parts.Length - 1; k++) node = node.GetOrAdd(parts[k], true);
+                        Require(!node.Children.ContainsKey(parts[parts.Length - 1]), "文件/目录重名: " + rel);
+                        var mem = MemOf(f);
+                        node.Children[parts[parts.Length - 1]] = new Node
+                        {
+                            IsDir = false, FullPath = f,
+                            Size = (ulong)(mem != null ? mem.Length : new FileInfo(f).Length),
+                        };
+                    }
+                    roots.Add(Visit(tree, "", Intern, dirs, files, children, ct));
+                    spec.MetaBytes = PackTlvs(spec.Tlvs);
+                    Require(spec.MetaBytes.Length <= MaxMeta, "pkg meta 超过 32 MiB");
+                }
+                // 目录总数为最终值后，再把文件子节点标记映射到 dirs.Count + fileIndex
+                for (int k = 0; k < children.Count; k++)
+                    if ((children[k] & FileFlag) != 0)
+                        children[k] = (uint)dirs.Count + (children[k] & ~FileFlag);
+                Require((ulong)(dirs.Count + files.Count) < None, "节点数量超出上限");
+                long poolOff = 0x30L + (long)pkgSpecs.Count * 0x40 + (long)dirs.Count * 0x18 + (long)files.Count * 0x50 + (long)children.Count * 4;
+                int tocSize = (int)Align(poolOff + pool.Length);
+                Require(tocSize <= MaxToc, "TOC 超过 256 MiB");
+                ulong blobOff = Align(128UL + (ulong)tocSize);
+                ulong totalRaw = (ulong)files.Sum(f => (long)f.Size);
+                Require(blobOff + totalRaw <= ulong.MaxValue, "归档大小超过 64 位上限");
+                CheckFreeSpace(outParent, (long)totalRaw + (long)blobOff + (32L << 20));
+                int duplicates = 0;
+
+                using (var outFile = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, Block))
+                {
+                    outFile.SetLength((long)blobOff);
+                    outFile.Position = (long)blobOff;
+                    var seen = new Dictionary<(byte[] Sha, ulong Size), (ulong Off, ulong Stored, byte Codec)>(
+                        new TupleComparer());
+                    var prefixes = new HashSet<(ulong Size, string Fp)>();
+                    long done = 0;
+
+                    for (int i = 0; i < files.Count; i++)
+                    {
+                        Check(ct);
+                        var entry = files[i];
+                        var memEntry = MemOf(entry.FullPath);
+                        string fp = Convert.ToHexString(memEntry != null
+                            ? SHA256.HashData(memEntry.AsSpan(0, (int)Math.Min(entry.Size, (ulong)FingerprintLen)))
+                            : Fingerprint(entry.FullPath, entry.Size));
+                        var fkey = (entry.Size, fp);
+                        byte[] fullSha = null;
+                        if (entry.Size > 0 && prefixes.Contains(fkey))
+                        {
+                            fullSha = memEntry != null ? SHA256.HashData(memEntry)
+                                : FullSha(entry.FullPath, ct, bytes => Report(progress, 3 + (int)(76.0 * (done + bytes) / Math.Max(1, (long)totalRaw)), "校验重复文件", entry.FullPath));
+                            if (seen.TryGetValue((fullSha, entry.Size), out var ext))
+                            {
+                                files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, entry.Size, ext.Off, ext.Stored, fullSha, ext.Codec);
+                                duplicates++;
+                                done += (long)entry.Size;
+                                continue;
+                            }
+                        }
+                        prefixes.Add(fkey);
+                        if (entry.Size == 0)
+                        {
+                            files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, 0, 0, 0, SHA256.HashData(Array.Empty<byte>()), 0);
+                            continue;
+                        }
+                        ulong start = Align((ulong)outFile.Position);
+                        long pad = (long)(start - (ulong)outFile.Position);
+                        if (pad > 0) outFile.Write(new byte[pad], 0, (int)pad);
+                        bool useZstd = !(opt.LargeRaw && entry.Size > LargeFile);
+                        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                        long read = 0;
+                        bool failed = false;
+                        if (useZstd)
+                        {
+                            using (var cs = new CompressionStream(outFile, opt.Level, leaveOpen: true))
+                            {
+                                cs.SetPledgedSrcSize(entry.Size);
+                                foreach (var (buf, n) in Chunks(entry.FullPath, entry.Size))
+                                {
+                                    read += n;
+                                    sha.AppendData(buf, 0, n);
+                                    try { cs.Write(buf, 0, n); }
+                                    catch (ZstdException) { failed = true; }
+                                    if (failed) break;
+                                    Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), "压缩文件", entry.FullPath);
+                                    if (outFile.Position - (long)start >= (long)entry.Size) { failed = true; break; }
+                                }
+                                if (!failed)
+                                {
+                                    try { cs.Flush(); } catch (ZstdException) { failed = true; }
+                                }
+                            }
+                        }
+                        else
+                        {
+                            foreach (var (buf, n) in Chunks(entry.FullPath, entry.Size))
+                            {
+                                read += n;
+                                sha.AppendData(buf, 0, n);
+                                outFile.Write(buf, 0, n);
+                                Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), "存储文件", entry.FullPath);
+                            }
+                        }
+                        Require(read == (long)entry.Size, "源文件在压制期间变小: " + entry.FullPath);
+                        byte[] digest = sha.GetHashAndReset();
+                        if (fullSha != null) Require(digest.SequenceEqual(fullSha), "源文件在重复校验后发生变化: " + entry.FullPath);
+                        ulong stored = (ulong)(outFile.Position - (long)start);
+                        byte codec = useZstd && !failed && stored < entry.Size ? (byte)1 : (byte)0;
+                        if (codec == 0)
+                        {
+                            outFile.Position = (long)start;
+                            outFile.SetLength((long)start);
+                            foreach (var (buf, n) in Chunks(entry.FullPath, entry.Size))
+                            {
+                                outFile.Write(buf, 0, n);
+                                Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), "回退 raw 存储", entry.FullPath);
+                            }
+                            stored = entry.Size;
+                        }
+                        files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, entry.Size, start, stored, digest, codec);
+                        seen[(digest, entry.Size)] = (start, stored, codec);
+                        done += (long)entry.Size;
+                    }
+
+                    var metas = new List<(ulong Off, uint Size)>();
+                    foreach (var spec in pkgSpecs)
+                    {
+                        metas.Add(spec.MetaBytes.Length > 0 ? ((ulong)outFile.Position, (uint)spec.MetaBytes.Length) : (0, 0));
+                        if (spec.MetaBytes.Length > 0) outFile.Write(spec.MetaBytes, 0, spec.MetaBytes.Length);
+                    }
+                    ulong end = (ulong)outFile.Position;
+
+                    string poolText = Encoding.UTF8.GetString(pool.ToArray());
+                    byte[] toc = BuildToc(pkgSpecs, roots, dirs, files, children, metas, (uint)poolOff, (uint)pool.Length, tocSize, poolText);
+                    byte[] sb = BuildSuperBlock(toc, blobOff, end, pkgSpecs);
+                    outFile.Position = 0;
+                    outFile.Write(sb, 0, sb.Length);
+                    outFile.Position = 128;
+                    outFile.Write(toc, 0, toc.Length);
+                    outFile.Flush(true);
+                }
+
+                Report(progress, 80, "复验压制结果", temp);
+                if (opt.Verify)
+                {
+                    using var check = Open(temp, ct);
+                    check.Verify(progress, ct);
+                }
+                Check(ct);
+                File.Move(temp, fullOut);
+                temp = null;
+                Report(progress, 100, "压制完成", fullOut);
+                return new ArchiveResult
+                {
+                    OutputPath = fullOut, Size = new FileInfo(fullOut).Length, SourceSize = (long)totalRaw,
+                    Packages = pkgSpecs.Count, Files = files.Count, Duplicates = duplicates,
+                    Lines = new List<string>
+                    {
+                        "══ 压制完成 ══",
+                        $"输出文件: {fullOut}",
+                        $"大小: {new FileInfo(fullOut).Length:N0} 字节  原始总量: {totalRaw:N0} 字节",
+                        $"pkg 数: {pkgSpecs.Count}  文件数: {files.Count}  去重跳过: {duplicates}",
+                        opt.Verify ? "全量 SHA-256 与 TOC / UUID 复验通过" : "已跳过全量复验",
+                        "OK — 已完成，源文件夹未改动",
+                    },
+                };
+            }
+            finally
+            {
+                if (temp != null && File.Exists(temp)) File.Delete(temp);
+            }
+        }
+
+        private static byte[] PackTlvs(IEnumerable<Tlv> tlvs)
+        {
+            using var ms = new MemoryStream();
+            foreach (var t in tlvs)
+            {
+                ms.Write(BitConverter.GetBytes(t.Type));
+                ms.Write(BitConverter.GetBytes((ushort)0));
+                ms.Write(BitConverter.GetBytes((uint)t.Payload.Length));
+                ms.Write(t.Payload, 0, t.Payload.Length);
+            }
+            return ms.ToArray();
+        }
+
+        // 解包文件夹中的单个 pkg 描述（供首页读取/修改游戏信息与容器字段）
+        public sealed class PkgSpec
+        {
+            public string Rel;
+            public ulong TitleId;
+            public uint Version;
+            public byte Kind, Flags;
+            public List<Tlv> Tlvs = new List<Tlv>();
+            public byte[] MetaBytes;
+        }
+
+        public static List<PkgSpec> ReadFolderPackages(string root)
+        {
+            var result = new List<PkgSpec>();
+            string manifestPath = System.IO.Path.Combine(root, "nup-manifest.json");
+            if (File.Exists(manifestPath))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(manifestPath, Encoding.UTF8));
+                if (doc.RootElement.TryGetProperty("packages", out var arr) && arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        string rel = item.GetProperty("path").GetString();
+                        var spec = new PkgSpec
+                        {
+                            Rel = rel,
+                            TitleId = Convert.ToUInt64(item.GetProperty("title_id").GetString(), 16),
+                            Version = item.TryGetProperty("version", out var v) ? v.GetUInt32() : 0,
+                            Kind = item.TryGetProperty("kind", out var k) ? k.GetByte() : (byte)0,
+                            Flags = item.TryGetProperty("flags", out var fl) ? fl.GetByte() : (byte)0,
+                        };
+                        if (item.TryGetProperty("metadata", out var meta) && meta.ValueKind == JsonValueKind.Array)
+                            foreach (var m in meta.EnumerateArray())
+                                spec.Tlvs.Add(new Tlv((ushort)m[0].GetInt32(), Convert.FromBase64String(m[1].GetString())));
+                        result.Add(spec);
+                    }
+                }
+                return result;
+            }
+            // 无 manifest 时按常见目录布局发现 pkg，并从 control/control.nacp 提取 meta
+            string dumpInfo = System.IO.Path.Combine(root, "dump-info.json");
+            ulong defTid = 0x0400000000000000UL;
+            if (File.Exists(dumpInfo))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(dumpInfo, Encoding.UTF8));
+                if (doc.RootElement.TryGetProperty("title_id", out var t))
+                    if (ulong.TryParse(t.GetString(), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var parsed)) defTid = parsed;
+            }
+            foreach (string dir in Directory.EnumerateDirectories(root, "*", SearchOption.TopDirectoryOnly).OrderBy(x => x, StringComparer.Ordinal))
+            {
+                string name = System.IO.Path.GetFileName(dir);
+                if (name == "control") continue;
+                if (name == "base")
+                    result.Add(new PkgSpec { Rel = "base", TitleId = defTid, Version = 0, Kind = 0 });
+                else if (name == "updates")
+                    foreach (string sub in Directory.EnumerateDirectories(dir).OrderBy(x => x, StringComparer.Ordinal))
+                        if (uint.TryParse(System.IO.Path.GetFileName(sub), out uint ver))
+                            result.Add(new PkgSpec { Rel = "updates/" + ver, TitleId = defTid | 0x800UL, Version = ver, Kind = 1 });
+                else if (name == "dlc")
+                    foreach (string tidDir in Directory.EnumerateDirectories(dir))
+                        foreach (string verDir in Directory.EnumerateDirectories(tidDir))
+                            if (ulong.TryParse(System.IO.Path.GetFileName(tidDir), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var tid) &&
+                                uint.TryParse(System.IO.Path.GetFileName(verDir), out uint dlcVer))
+                                result.Add(new PkgSpec { Rel = "dlc/" + System.IO.Path.GetFileName(tidDir) + "/" + dlcVer, TitleId = tid, Version = dlcVer, Kind = 2 });
+            }
+            foreach (var spec in result)
+            {
+                string ctrl = System.IO.Path.Combine(root, spec.Rel.Replace('/', System.IO.Path.DirectorySeparatorChar), "control");
+                string nacp = System.IO.Path.Combine(ctrl, "control.nacp");
+                string icon = System.IO.Path.Combine(ctrl, "icon.jpg");
+                // 兼容 NSP-Box 等把 control 放在文件夹根目录的布局
+                if (spec.Rel == "base" && !File.Exists(nacp))
+                    nacp = System.IO.Path.Combine(root, "control", "control.nacp");
+                if (spec.Rel == "base" && !File.Exists(icon))
+                    icon = System.IO.Path.Combine(root, "control", "icon.jpg");
+                if (File.Exists(nacp)) spec.Tlvs.Add(new Tlv(0x0002, File.ReadAllBytes(nacp)));
+                if (File.Exists(icon)) spec.Tlvs.Add(new Tlv(0x0003, File.ReadAllBytes(icon)));
+            }
+            return result;
+        }
+
+        private sealed class Node
+        {
+            public bool IsDir;
+            public string FullPath;
+            public ulong Size;
+            public Dictionary<string, Node> Children = new Dictionary<string, Node>(StringComparer.Ordinal);
+            public Node GetOrAdd(string name, bool isDir)
+            {
+                if (!Children.TryGetValue(name, out var n))
+                {
+                    n = new Node { IsDir = isDir };
+                    Children[name] = n;
+                }
+                Require(n.IsDir == isDir, "文件与目录路径冲突: " + name);
+                return n;
+            }
+        }
+
+        private static int Visit(Node node, string name, Func<string, uint> intern,
+            List<(uint, uint, int, int)> dirs,
+            List<(uint, uint, string, ulong, ulong, ulong, byte[], byte)> files,
+            List<uint> children, CancellationToken ct)
+        {
+            Check(ct);
+            int index = dirs.Count;
+            dirs.Add((0, 0, 0, 0));
+            int first = children.Count;
+            var entries = node.Children.OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList();
+            children.AddRange(new uint[entries.Count]);
+            for (int k = 0; k < entries.Count; k++)
+            {
+                var kv = entries[k];
+                if (kv.Value.IsDir)
+                {
+                    int sub = Visit(kv.Value, kv.Key, intern, dirs, files, children, ct);
+                    children[first + k] = (uint)sub;
+                }
+                else
+                {
+                    int fi = files.Count;
+                    files.Add((intern(kv.Key), (uint)Encoding.UTF8.GetByteCount(kv.Key), kv.Value.FullPath, kv.Value.Size, 0, 0, null, 0));
+                    children[first + k] = FileFlag | (uint)fi;
+                }
+            }
+            uint no = intern(name);
+            dirs[index] = (no, (uint)Encoding.UTF8.GetByteCount(name), first, entries.Count);
+            return index;
+        }
+
+        private static string RelativePosix(string baseDir, string full)
+        {
+            string rel = full.Substring(baseDir.Length).TrimStart(System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar);
+            return rel.Replace(System.IO.Path.DirectorySeparatorChar, '/');
+        }
+
+        private static byte[] Fingerprint(string path, ulong size)
+        {
+            int want = (int)Math.Min(size, (ulong)FingerprintLen);
+            byte[] buf = new byte[want];
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, Block);
+            fs.ReadExactly(buf, 0, want);
+            return SHA256.HashData(buf);
+        }
+
+        private static byte[] FullSha(string path, CancellationToken ct, Action<long> onRead)
+        {
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, Block);
+            byte[] buf = new byte[Block];
+            long total = 0, n;
+            while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+            {
+                Check(ct);
+                sha.AppendData(buf, 0, (int)n);
+                total += n;
+                onRead?.Invoke(total);
+            }
+            return sha.GetHashAndReset();
+        }
+
+        private static void CheckFreeSpace(string dir, long needed)
+        {
+            try
+            {
+                var drive = new DriveInfo(System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(dir)));
+                if (drive.IsReady && drive.AvailableFreeSpace < needed)
+                    throw new InvalidOperationException($"磁盘空间不足：需要约 {needed / (1024.0 * 1024 * 1024):F1} GB，可用 {drive.AvailableFreeSpace / (1024.0 * 1024 * 1024):F1} GB");
+            }
+            catch (ArgumentException) { }
+        }
+
+        private static byte[] BuildToc(List<PkgSpec> specs, List<int> roots,
+            List<(uint NameOff, uint NameLen, int First, int Count)> dirs,
+            List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec)> files,
+            List<uint> children, List<(ulong Off, uint Size)> metas, uint poolOff, uint poolSize, int tocSize, string pool)
+        {
+            var toc = new byte[tocSize];
+            Encoding.ASCII.GetBytes("TOC\u0001").CopyTo(toc, 0);
+            BitConverter.GetBytes((uint)specs.Count).CopyTo(toc, 4);
+            BitConverter.GetBytes((uint)dirs.Count).CopyTo(toc, 8);
+            BitConverter.GetBytes((ulong)files.Count).CopyTo(toc, 16);
+            BitConverter.GetBytes((ulong)poolOff).CopyTo(toc, 24);
+            BitConverter.GetBytes((ulong)poolSize).CopyTo(toc, 32);
+            int at = 0x30;
+            for (int i = 0; i < specs.Count; i++)
+            {
+                var s = specs[i];
+                int root = roots[i];
+                uint exefs = None, romfs = None;
+                var (_, _, first, count) = dirs[root];
+                exefs = FindChildDir(dirs, children, pool, first, count, "exefs");
+                romfs = FindChildDir(dirs, children, pool, first, count, "romfs");
+                int r = at + i * 0x40;
+                BitConverter.GetBytes(s.TitleId).CopyTo(toc, r);
+                BitConverter.GetBytes((uint)root).CopyTo(toc, r + 0x08);
+                BitConverter.GetBytes(exefs).CopyTo(toc, r + 0x0C);
+                BitConverter.GetBytes(romfs).CopyTo(toc, r + 0x10);
+                BitConverter.GetBytes(s.Version).CopyTo(toc, r + 0x14);
+                toc[r + 0x18] = s.Kind;
+                toc[r + 0x19] = s.Flags;
+                BitConverter.GetBytes(metas[i].Off).CopyTo(toc, r + 0x20);
+                BitConverter.GetBytes(metas[i].Size).CopyTo(toc, r + 0x28);
+            }
+            at += specs.Count * 0x40;
+            for (int i = 0; i < dirs.Count; i++)
+            {
+                var d = dirs[i];
+                BitConverter.GetBytes(d.NameOff).CopyTo(toc, at);
+                BitConverter.GetBytes(d.NameLen).CopyTo(toc, at + 4);
+                BitConverter.GetBytes((uint)d.First).CopyTo(toc, at + 8);
+                BitConverter.GetBytes((uint)d.Count).CopyTo(toc, at + 12);
+                at += 0x18;
+            }
+            for (int i = 0; i < files.Count; i++)
+            {
+                var f = files[i];
+                BitConverter.GetBytes(f.NameOff).CopyTo(toc, at);
+                BitConverter.GetBytes(f.NameLen).CopyTo(toc, at + 4);
+                BitConverter.GetBytes(f.Size).CopyTo(toc, at + 8);
+                BitConverter.GetBytes(f.Off).CopyTo(toc, at + 16);
+                BitConverter.GetBytes(f.Stored).CopyTo(toc, at + 24);
+                f.Sha.CopyTo(toc, at + 32);
+                toc[at + 64] = f.Codec;
+                at += 0x50;
+            }
+            foreach (uint c in children)
+            {
+                BitConverter.GetBytes(c).CopyTo(toc, at);
+                at += 4;
+            }
+            Encoding.UTF8.GetBytes(pool).CopyTo(toc, (int)poolOff);
+            return toc;
+        }
+
+        private static uint FindChildDir(
+            List<(uint NameOff, uint NameLen, int First, int Count)> dirs,
+            List<uint> children, string pool, int first, int count, string target)
+        {
+            for (int k = 0; k < count; k++)
+            {
+                uint child = children[first + k];
+                if (child >= dirs.Count) continue;
+                var d = dirs[(int)child];
+                if (d.NameLen == target.Length && pool.Substring((int)d.NameOff, (int)d.NameLen) == target)
+                    return child;
+            }
+            return None;
+        }
+
+        private static byte[] BuildSuperBlock(byte[] toc, ulong blobOff, ulong fileSize, List<PkgSpec> specs)
+        {
+            var sb = new byte[0x80];
+            Encoding.ASCII.GetBytes("NUP\u0001").CopyTo(sb, 0);
+            BitConverter.GetBytes((ushort)0x80).CopyTo(sb, 4);
+            BitConverter.GetBytes((ushort)1).CopyTo(sb, 6);
+            BitConverter.GetBytes(128UL).CopyTo(sb, 0x08);
+            BitConverter.GetBytes((ulong)toc.Length).CopyTo(sb, 0x10);
+            Sha256(toc).CopyTo(sb, 0x18);
+            BitConverter.GetBytes(blobOff).CopyTo(sb, 0x38);
+            BitConverter.GetBytes(fileSize).CopyTo(sb, 0x40);
+            BitConverter.GetBytes((uint)specs.Count).CopyTo(sb, 0x48);
+            using var ms = new MemoryStream();
+            foreach (var p in specs)
+            {
+                ms.Write(BitConverter.GetBytes(p.TitleId));
+                ms.Write(BitConverter.GetBytes(p.Version));
+                ms.WriteByte(p.Kind);
+            }
+            Array.Copy(Sha256(ms.ToArray()), 0, sb, 0x50, 0x10);
+            return sb;
+        }
+
+        // 同一 NUP 常被多个 FILE 记录共享同一个 (offset, stored) extent
+        private sealed class TupleComparer : IEqualityComparer<(byte[] Sha, ulong Size)>
+        {
+            public bool Equals((byte[] Sha, ulong Size) x, (byte[] Sha, ulong Size) y) =>
+                x.Size == y.Size && x.Sha.AsSpan().SequenceEqual(y.Sha);
+            public int GetHashCode((byte[] Sha, ulong Size) obj)
+            {
+                var hc = new HashCode();
+                hc.Add(obj.Size);
+                for (int i = 0; i < Math.Min(8, obj.Sha.Length); i++) hc.Add(obj.Sha[i]);
+                return hc.ToHashCode();
+            }
+        }
+
+        private sealed class SliceStream : Stream
+        {
+            private readonly Stream _inner;
+            private long _left;
+            public SliceStream(Stream inner, long offset, long length)
+            {
+                _inner = inner;
+                _inner.Position = offset;
+                _left = length;
+            }
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => _left;
+            public override long Position { get => 0; set => throw new NotSupportedException(); }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                int n = _inner.Read(buffer, offset, (int)Math.Min(count, _left));
+                _left -= n;
+                return n;
+            }
+            public override int Read(Span<byte> buffer)
+            {
+                int n = _inner.Read(buffer.Slice(0, (int)Math.Min(buffer.Length, _left)));
+                _left -= n;
+                return n;
+            }
+            public override void Flush() { }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            protected override void Dispose(bool disposing)
+            {
+                // _inner 由 NupArchive 持有，SliceStream 不负责关闭
+                base.Dispose(disposing);
+            }
+        }
+    }
+
+    // LZ4 block / Switch 2 LZ4B container decoder (ported from lz4blk.py), no external dependency.
+    internal static class Lz4Decoder
+    {
+        private const int Lz4bBlock = 65536;
+
+        public static byte[] DecompressRecord(byte[] src, int outSize)
+        {
+            if (src.Length >= 4 && src[0] == 'L' && src[1] == 'Z' && src[2] == '4' && src[3] == 'B')
+                return DecompressLz4B(src, outSize);
+            return DecompressBlock(src, outSize);
+        }
+
+        private static byte[] DecompressLz4B(byte[] blob, int outSize)
+        {
+            if (blob.Length < 0x18 || BitConverter.ToUInt32(blob, 4) != 0x10)
+                throw new InvalidDataException("LZ4B 头无效");
+            ulong count = BitConverter.ToUInt64(blob, 8);
+            if (count == 0 || 0x10 + 8 * (count + 1) > (ulong)blob.Length)
+                throw new InvalidDataException("LZ4B 块数量无效: " + count);
+            var dst = new byte[outSize];
+            int written = 0;
+            for (ulong i = 0; i < count; i++)
+            {
+                ulong start = BitConverter.ToUInt64(blob, 0x10 + (int)(i * 8));
+                ulong end = BitConverter.ToUInt64(blob, 0x10 + (int)((i + 1) * 8));
+                int want = Math.Min(Lz4bBlock, outSize - written);
+                if (want <= 0) break;
+                if (end < start || end > (ulong)blob.Length) throw new InvalidDataException("LZ4B 块偏移越界");
+                int len = (int)(end - start);
+                if (len >= want)
+                {
+                    Array.Copy(blob, (int)start, dst, written, want);
+                }
+                else
+                {
+                    byte[] part = new byte[len];
+                    Array.Copy(blob, (int)start, part, 0, len);
+                    byte[] dec = DecompressBlock(part, want);
+                    Array.Copy(dec, 0, dst, written, want);
+                }
+                written += want;
+            }
+            if (written != outSize) throw new InvalidDataException($"LZ4B 解码 {written} / {outSize} 字节");
+            return dst;
+        }
+
+        private static byte[] DecompressBlock(byte[] src, int outSize)
+        {
+            var dst = new byte[outSize];
+            int ip = 0, op = 0;
+            while (ip < src.Length && op < outSize)
+            {
+                byte token = src[ip++];
+                int lit = token >> 4;
+                if (lit == 15)
+                {
+                    while (true)
+                    {
+                        if (ip >= src.Length) throw new InvalidDataException("LZ4 字面量长度截断");
+                        byte b = src[ip++];
+                        lit += b;
+                        if (b != 255) break;
+                    }
+                }
+                if (lit > src.Length - ip || lit > outSize - op) throw new InvalidDataException("LZ4 字面量越界");
+                Array.Copy(src, ip, dst, op, lit);
+                ip += lit; op += lit;
+                if (ip >= src.Length || op >= outSize) break;
+                if (ip + 2 > src.Length) throw new InvalidDataException("LZ4 匹配偏移截断");
+                int off = src[ip] | (src[ip + 1] << 8);
+                ip += 2;
+                if (off == 0 || off > op) throw new InvalidDataException("LZ4 匹配偏移无效: " + off);
+                int ml = (token & 0x0F) + 4;
+                if ((token & 0x0F) == 15)
+                {
+                    while (true)
+                    {
+                        if (ip >= src.Length) throw new InvalidDataException("LZ4 匹配长度截断");
+                        byte b = src[ip++];
+                        ml += b;
+                        if (b != 255) break;
+                    }
+                }
+                if (ml > outSize - op) throw new InvalidDataException("LZ4 匹配长度越界");
+                int match = op - off;
+                for (int k = 0; k < ml; k++) dst[op + k] = dst[match + k];
+                op += ml;
+            }
+            if (op != outSize) throw new InvalidDataException($"LZ4 块解码 {op} / {outSize} 字节");
+            return dst;
+        }
+    }
+}
