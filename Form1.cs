@@ -75,6 +75,7 @@ public partial class Form1 : Form
 
     // 解包页控件
     private TextBox txtArcNup = null, txtArcOutDir = null, txtArcLog = null;
+    private string arcAutoOutDir = null;   // 最近一次由程序自动生成的解包输出目录
     private CheckedListBox lstArcPkgs = null;
     private CheckBox chkArcControl = null, chkArcNoExefs = null, chkArcNoRomfs = null;
     private Button btnArcExtract = null, btnArcCancel = null;
@@ -364,15 +365,7 @@ public partial class Form1 : Form
             MakeButton("浏览…", 82, (s, e) =>
             {
                 using var ofd = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*" };
-                if (ofd.ShowDialog() == DialogResult.OK)
-                {
-                    txtArcNup.Text = ofd.FileName;
-                    txtArcNup.ForeColor = SystemColors.WindowText;
-                    string stem = Path.GetFileNameWithoutExtension(ofd.FileName);
-                    txtArcOutDir.Text = Path.Combine(Path.GetDirectoryName(ofd.FileName), stem + "-extracted");
-                    txtArcOutDir.ForeColor = SystemColors.WindowText;
-                    LoadArchivePkgs(ofd.FileName);
-                }
+                if (ofd.ShowDialog() == DialogResult.OK) SetArchiveNup(ofd.FileName);
             }),
             MakeButton("读取结构", 84, (s, e) => LoadArchivePkgs(txtArcNup.Text))), RowH + 4);
 
@@ -386,6 +379,7 @@ public partial class Form1 : Form
                     txtArcOutDir.Text = Path.Combine(fbd.SelectedPath,
                         string.IsNullOrWhiteSpace(stem) ? "nup-extracted" : stem + "-extracted");
                     txtArcOutDir.ForeColor = SystemColors.WindowText;
+                    arcAutoOutDir = null; // 用户手动选过目录，后续自动同步路径不再覆盖
                 }
             })), RowH + 4);
 
@@ -469,6 +463,29 @@ public partial class Form1 : Form
         arcProgress.Value = Math.Max(0, Math.Min(100, p.Percent));
         string msg = string.IsNullOrEmpty(p.Detail) ? p.Stage : $"{p.Stage}: {p.Detail}";
         arcStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
+    }
+
+    // 同步 NUP 路径到解包页（首页打开 NUP 或解包页浏览时共用）：
+    // 自动建议输出目录（仅当仍为占位或此前由程序自动生成时更新），并只读解析 pkg 列表。
+    private void SetArchiveNup(string path)
+    {
+        if (txtArcNup == null || string.IsNullOrWhiteSpace(path)) return;
+        txtArcNup.Text = path;
+        txtArcNup.ForeColor = SystemColors.WindowText;
+        string stem = Path.GetFileNameWithoutExtension(path);
+        string suggested = Path.Combine(Path.GetDirectoryName(path), stem + "-extracted");
+        string cur = txtArcOutDir.Text.Trim();
+        bool autoSafe = txtArcOutDir.ForeColor == Color.Gray ||
+            string.IsNullOrEmpty(cur) ||
+            cur.StartsWith("自动:", StringComparison.Ordinal) ||
+            (arcAutoOutDir != null && string.Equals(cur, arcAutoOutDir, StringComparison.OrdinalIgnoreCase));
+        if (autoSafe)
+        {
+            txtArcOutDir.Text = suggested;
+            txtArcOutDir.ForeColor = SystemColors.WindowText;
+            arcAutoOutDir = suggested;
+        }
+        LoadArchivePkgs(path);
     }
 
     private void LoadArchivePkgs(string nupPath)
@@ -1475,9 +1492,10 @@ public partial class Form1 : Form
                     Log("输出路径保持手动指定: " + txtOutput.Text);
                 }
             }
-            SetDiagNup(path); // 同步到「完整性诊断」顶层页，方便直接一键体检
+            SetDiagNup(path);    // 同步到「完整性诊断」顶层页，方便直接一键体检
+            SetArchiveNup(path); // 同步到「解包」页，自动带出输出目录并读取 pkg 列表
             UpdateModeUi();
-            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；诊断页已同步 NUP 路径");
+            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；解包页与诊断页已同步 NUP 路径");
         }
         catch (Exception ex) { sourceKind = SourceKind.None; UpdateModeUi(); Log("解析失败: " + ex.Message); }
     }

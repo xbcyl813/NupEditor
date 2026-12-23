@@ -449,6 +449,42 @@ class Program
                     Console.WriteLine("PASS: 顶层三页（完整性诊断独立在解包之后）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
                     return 0;
                 }
+                if (args.Length >= 1 && args[0] == "test-sync-paths")
+                {
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup_sync_" + Guid.NewGuid().ToString("N") + ".nup");
+                    BuildMinimalNup(tmp);
+                    try
+                    {
+                        using var f = new Form1();
+                        f.Show();
+                        System.Windows.Forms.Application.DoEvents();
+                        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                        object F(string name) => typeof(Form1).GetField(name, flags).GetValue(f);
+                        typeof(Form1).GetMethod("SetDiagNup", flags).Invoke(f, new object[] { tmp });
+                        typeof(Form1).GetMethod("SetArchiveNup", flags).Invoke(f, new object[] { tmp });
+                        var sw = System.Diagnostics.Stopwatch.StartNew();
+                        while ((bool)F("busy") && sw.ElapsedMilliseconds < 5000)
+                        { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                        string expectedOut = Path.Combine(Path.GetDirectoryName(tmp), Path.GetFileNameWithoutExtension(tmp) + "-extracted");
+                        if (((System.Windows.Forms.TextBox)F("txtDiagNup")).Text != tmp) throw new Exception("诊断页未同步路径");
+                        if (((System.Windows.Forms.TextBox)F("txtArcNup")).Text != tmp) throw new Exception("解包页未同步路径");
+                        var outBox = (System.Windows.Forms.TextBox)F("txtArcOutDir");
+                        if (outBox.Text != expectedOut) throw new Exception("解包输出目录未自动更新: " + outBox.Text);
+                        var arcLog = ((System.Windows.Forms.TextBox)F("txtArcLog")).Text;
+                        if (!arcLog.Contains("只读解析 NUP 结构"))
+                            throw new Exception("解包页未自动触发读取结构: " + arcLog);
+                        typeof(Form1).GetField("arcAutoOutDir", flags).SetValue(f, null);
+                        outBox.Text = @"D:\my-custom-extract";
+                        typeof(Form1).GetMethod("SetArchiveNup", flags).Invoke(f, new object[] { tmp });
+                        sw.Restart();
+                        while ((bool)F("busy") && sw.ElapsedMilliseconds < 5000)
+                        { System.Windows.Forms.Application.DoEvents(); System.Threading.Thread.Sleep(20); }
+                        if (outBox.Text != @"D:\my-custom-extract") throw new Exception("手动输出目录被覆盖: " + outBox.Text);
+                        Console.WriteLine("PASS: NUP 路径同步到解包页与诊断页；自动建议输出目录、自动触发读取结构、手动输出目录不被覆盖");
+                    }
+                    finally { if (File.Exists(tmp)) File.Delete(tmp); }
+                    return 0;
+                }
                 if (args.Length >= 1 && args[0] == "test-titleid-derive")
                 {
                     void Derive(ulong tid, bool wantOk, ulong wantBase)
