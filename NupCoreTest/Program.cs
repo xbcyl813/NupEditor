@@ -288,16 +288,17 @@ class Program
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
-                    if (topTabs.TabPages.Count != 2 || topTabs.TabPages[0].Text != "信息修改/压制nup" || topTabs.TabPages[1].Text != "解包")
-                        throw new Exception("顶层标签应为「信息修改/压制nup」与「解包」");
-                    if (subTabs.TabPages.Count != 5 || subTabs.TabPages[0].Text != "基础信息" ||
+                    if (topTabs.TabPages.Count != 3 || topTabs.TabPages[0].Text != "信息修改/压制nup" ||
+                        topTabs.TabPages[1].Text != "解包" || topTabs.TabPages[2].Text != "完整性诊断")
+                        throw new Exception("顶层标签应为「信息修改/压制nup」「解包」「完整性诊断」");
+                    if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != "基础信息" ||
                         subTabs.TabPages[1].Text != "语言 / 掩码" || subTabs.TabPages[2].Text != "高级 NACP 字段" ||
-                        subTabs.TabPages[3].Text != "容器 / pkg 记录" || subTabs.TabPages[4].Text != "完整性诊断")
-                        throw new Exception("「信息修改/压制nup」内部应含 5 个子页（末页为完整性诊断）");
+                        subTabs.TabPages[3].Text != "容器 / pkg 记录")
+                        throw new Exception("「信息修改/压制nup」内部应含 4 个子页（完整性诊断已独立为顶层页）");
                     if (((System.Windows.Forms.Button)F("btnDiagRun")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
-                        throw new Exception("完整性诊断子页初始按钮状态不正确（未选文件时仅报告区可见）");
+                        throw new Exception("完整性诊断顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
                     if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
                     Check("rbModeNup", true);
@@ -445,7 +446,7 @@ class Program
                     var arcPkgs = (System.Windows.Forms.CheckedListBox)F("lstArcPkgs");
                     if (arcPkgs.Height < arcPkgs.ItemHeight * 8 + 4)
                         throw new Exception($"解包页 pkg 列表不足 8 行或末行余量不足: Height={arcPkgs.Height}, ItemHeight={arcPkgs.ItemHeight}");
-                    Console.WriteLine("PASS: 顶层双页 + 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
+                    Console.WriteLine("PASS: 顶层三页（完整性诊断独立在解包之后）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
                     return 0;
                 }
                 if (args.Length >= 1 && args[0] == "test-titleid-derive")

@@ -82,7 +82,7 @@ public partial class Form1 : Form
     private Label arcStatus = null;
     private CancellationTokenSource arcCts = null;
 
-    // 完整性诊断子页控件
+    // 完整性诊断顶层页控件
     private TextBox txtDiagNup = null, txtDiagReport = null;
     private Button btnDiagRun = null, btnDiagFix = null, btnDiagCancel = null;
     private ProgressBar diagProgress = null;
@@ -109,7 +109,7 @@ public partial class Form1 : Form
         tabs = new TabControl { Dock = DockStyle.Fill };
         // 高 DPI GDI 缩放下切换标签页时，强制整页重绘以清除残影/杂色
         tabs.SelectedIndexChanged += (s, e) => { tabs.SelectedTab?.Invalidate(true); tabs.SelectedTab?.Update(); };
-        // 顶层仅两页：「信息修改/压制nup」（内部 5 个子页）与「解包」
+        // 顶层三页：「信息修改/压制nup」（内部 4 个子页）、「解包」与「完整性诊断」
         var editPage = new TabPage("信息修改/压制nup");
         editTabs = new TabControl { Dock = DockStyle.Fill };
         editTabs.SelectedIndexChanged += (s, e) => { editTabs.SelectedTab?.Invalidate(true); editTabs.SelectedTab?.Update(); };
@@ -117,10 +117,10 @@ public partial class Form1 : Form
         editTabs.TabPages.Add(BuildLangTab());
         editTabs.TabPages.Add(BuildFieldsTab());
         editTabs.TabPages.Add(BuildContainerTab());
-        editTabs.TabPages.Add(BuildDiagnosticsTab());
         editPage.Controls.Add(editTabs);
         tabs.TabPages.Add(editPage);
         tabs.TabPages.Add(BuildArchiveTab());
+        tabs.TabPages.Add(BuildDiagnosticsTab());
 
         txtLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
             ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9),
@@ -133,7 +133,7 @@ public partial class Form1 : Form
         logPanel.Controls.Add(progress);
         logPanel.Controls.Add(lblStatus);
 
-        // 黑底日志 / 进度 / 状态条只放在第一个子页（基础信息），其余 4 个子页不显示
+        // 黑底日志 / 进度 / 状态条只放在第一个子页（基础信息），其余 3 个子页不显示
         editTabs.TabPages[0].Controls.Add(logPanel);
         Controls.Add(tabs);
         Log("提示：在首页顶部选择「修改方式」（默认 NUP 文件），界面会自动切换为对应布局。只改容器元数据（NACP / 图标 / TLV / pkg 记录），游戏本体不动。");
@@ -955,7 +955,7 @@ public partial class Form1 : Form
         return page;
     }
 
-    // ==================== 完整性诊断子页（只读体检 + S2E under 一键修复） ====================
+    // ==================== 完整性诊断顶层页（只读体检 + S2E under 一键修复） ====================
     private TabPage BuildDiagnosticsTab()
     {
         var page = new TabPage("完整性诊断");
@@ -1475,9 +1475,9 @@ public partial class Form1 : Form
                     Log("输出路径保持手动指定: " + txtOutput.Text);
                 }
             }
-            SetDiagNup(path); // 同步到「完整性诊断」子页，方便直接一键体检
+            SetDiagNup(path); // 同步到「完整性诊断」顶层页，方便直接一键体检
             UpdateModeUi();
-            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器 / 完整性诊断）");
+            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；诊断页已同步 NUP 路径");
         }
         catch (Exception ex) { sourceKind = SourceKind.None; UpdateModeUi(); Log("解析失败: " + ex.Message); }
     }
