@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../NupCore.cs" Link="NupCore.cs" />
+    <Compile Include="../NupDiagnostics.cs" Link="NupDiagnostics.cs" />
     <Compile Include="../NupArchive.cs" Link="NupArchive.cs" />
     <Compile Include="../IconProcessor.cs" Link="IconProcessor.cs" />
     <Compile Include="../TitleIdLookup.cs" Link="TitleIdLookup.cs" />

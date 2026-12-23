@@ -350,7 +350,9 @@ namespace NupEditor
         private void ValidatePackages()
         {
             Require(Packages.Count > 0 && Packages.Count <= 4096, "NUP 需要 1–4096 个 pkg");
-            Require(Packages.Count(p => p.Kind == 0) <= 1, "NUP v1 只允许一个 base pkg");
+            // 不限制 kind=0 只有一个：§8.1 的 S2E 坏包就含有 04...X001 与误标为 04...X000
+            // 的两个 kind=0，SeedSwap 按 title_id/exefs 选择 base 与 under；若在此拒绝，
+            // 用户连只读诊断和 S2E under 命名空间修复都无法执行。归属仍由下方 AppIdentity 保证。
             var identities = new HashSet<(ulong, uint, byte)>();
             var basePkg = Packages.FirstOrDefault(p => p.Kind == 0);
             foreach (var p in Packages)

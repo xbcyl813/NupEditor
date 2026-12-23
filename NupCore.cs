@@ -364,7 +364,16 @@ namespace NupEditor
                 b[0x3025] = 1; // startup_user_account = Required
                 b[0x3036] = 1; // data_loss_confirmation
                 b[0x3035] = 2; // video_capture
-                PutU32(b, 0x302C, 0xFFFF); // all languages supported
+                // 无 donor 时不盲开 0xFFFF：只声明实际有 name[i] 的语言位，
+                // 避免 16 位全开但多数槽为空（HOME 空白/回退异常，见 skill §2 D / §7 #20）
+                uint mask = 0;
+                for (int i = 0; i < 16; i++)
+                {
+                    int e = i * 0x300;
+                    for (int k = 0; k < 0x200; k++)
+                        if (b[e + k] != 0) { mask |= 1u << i; break; }
+                }
+                PutU32(b, 0x302C, mask);
                 // presence / save owner filled by caller via program id below
             }
             if (!string.IsNullOrEmpty(displayVersion))

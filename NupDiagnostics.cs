@@ -1,0 +1,485 @@
+// Read-only integrity diagnostics and the S2E under-namespace repair for NUP v1.
+// Criteria ported from switch-nup-repair SKILL.md §2 D / §3 / §6 / §7 #20 / §8 / §8.1 / §9
+// and scripts/npdm_identity.py, nup_fix_s2e_under_namespace.py, nup_inspect.py --check.
+// Diagnostics never modify the source file; the repair always writes a NEW file and
+// refuses to overwrite an existing output.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+
+namespace NupEditor
+{
+    public enum DiagLevel { Ok, Info, Warn, Fail }
+
+    public sealed class DiagItem
+    {
+        public DiagLevel Level;
+        public string Section;
+        public string Title;
+        public string Detail;
+    }
+
+    public sealed class DiagReport
+    {
+        public string Path;
+        public long Size;
+        public int PkgCount, FileCount;
+        public List<DiagItem> Items = new List<DiagItem>();
+
+        // Set when the exact §8.1 S2E under-namespace bug is detected and can be repaired.
+        public int S2eUnderFixPkg = -1;
+        public ulong S2eUnderExpectedId, S2eUnderCurrentId;
+        public bool CanFixS2eUnder => S2eUnderFixPkg >= 0;
+
+        public int FailCount => Items.Count(x => x.Level == DiagLevel.Fail);
+        public int WarnCount => Items.Count(x => x.Level == DiagLevel.Warn);
+        public List<string> Lines = new List<string>();
+    }
+
+    public sealed class FixResult
+    {
+        public string NewPath;
+        public int PkgIndex;
+        public ulong OldTitleId, NewTitleId;
+        public List<string> Lines = new List<string>();
+    }
+
+    public static class NupDiagnostics
+    {
+        private const ulong S1Namespace = 0x0100000000000000UL;
+        private const ulong Low56Mask = 0x00FFFFFFFFFFFFFFUL;
+        private const ulong Low48Mask = 0x00FFFFFFFFFFF000UL;
+        private const int MaxNpdmBytes = 32 << 20;
+
+        public static string LevelText(DiagLevel l) => l switch
+        {
+            DiagLevel.Ok => "PASS",
+            DiagLevel.Info => "INFO",
+            DiagLevel.Warn => "WARN",
+            DiagLevel.Fail => "FAIL",
+            _ => "",
+        };
+
+        private static void Add(DiagReport r, DiagLevel level, string section, string title, string detail = null)
+        {
+            r.Items.Add(new DiagItem { Level = level, Section = section, Title = title, Detail = detail });
+        }
+
+        private static byte[] Sha256(Stream src)
+        {
+            using var sha = SHA256.Create();
+            return sha.ComputeHash(src);
+        }
+
+        private static string Hex(byte[] b) => b == null ? "" : BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
+
+        private static string Ascii(byte[] d, int off, int len)
+        {
+            if (d == null || off < 0 || off + len > d.Length) return "";
+            return Encoding.ASCII.GetString(d, off, len);
+        }
+
+        // 只读完整性诊断：容器基础 / S2E under / NPDM 身份 / 语言掩码 / 文件记录 SHA 抽查
+        public static DiagReport Run(string path, IProgress<string> log = null,
+            IProgress<int> pct = null, CancellationToken ct = default)
+        {
+            var r = new DiagReport { Path = Path.GetFullPath(path) };
+            log?.Report("读取 superblock / TOC…");
+            NupInfo info = NupCore.Inspect(r.Path);
+            r.Size = info.Size;
+            r.PkgCount = info.Pkgs.Count;
+
+            Add(r, info.SizeOk ? DiagLevel.Ok : DiagLevel.Fail, "容器",
+                $"文件大小: {info.Size:N0} 字节（sb.file_size={info.FileSize:N0}）",
+                info.SizeOk ? null : "sb.file_size 与真实文件大小不符，需先修复容器");
+            Add(r, info.TocShaOk ? DiagLevel.Ok : DiagLevel.Fail, "容器", "TOC SHA-256",
+                info.TocShaOk ? $"TOC {info.TocSize:N0} 字节，摘要吻合" : "TOC 摘要不匹配，需先修复容器");
+            bool uuidOk = NupCore.ComputeUuid(info.Pkgs).SequenceEqual(info.Uuid);
+            Add(r, uuidOk ? DiagLevel.Ok : DiagLevel.Fail, "容器", "身份 UUID（权威算法）",
+                uuidOk ? Hex(info.Uuid) : $"实际 {Hex(info.Uuid)}，按 pkg 重算 {Hex(NupCore.ComputeUuid(info.Pkgs))}");
+
+            NupArchive ar = null;
+            NupCore.NupStructure st = null;
+            NupCore.ResolvedMeta resolved = null;
+            try
+            {
+                ar = NupArchive.Open(r.Path, ct);
+                r.FileCount = ar.Files.Count;
+                Add(r, DiagLevel.Ok, "容器", "目录树 / extent / pkg 归属完整校验",
+                    $"{ar.Packages.Count} pkg，{ar.Files.Count} 条文件记录，未压缩总量 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB");
+                st = NupCore.Analyze(info, r.Path);
+                resolved = NupCore.Resolve(st);
+                Add(r, DiagLevel.Info, "容器", "SeedSwap 角色", st.DescribeRoles());
+                foreach (var pm in st.Pkgs)
+                {
+                    var p = pm.Pkg;
+                    Add(r, DiagLevel.Info, "pkg 列表",
+                        $"pkg{pm.Index} [{pm.Role}] 0x{p.TitleId:X16} kind={p.Kind} ver=0x{p.Version:X} flags=0x{p.Flags:X2}",
+                        pm.TlvSummary);
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Add(r, DiagLevel.Fail, "容器", "结构校验未通过", ex.Message);
+                try { st = NupCore.Analyze(info, r.Path); resolved = NupCore.Resolve(st); }
+                catch { /* 结构损坏到无法解析 meta 时，仅输出容器错误 */ }
+                pct?.Report(100);
+                BuildLines(r);
+                return r;
+            }
+
+            using (ar)
+            {
+                pct?.Report(15);
+                CheckS2eUnder(r, st);
+                pct?.Report(35);
+                CheckNpdm(r, ar, st, ct);
+                pct?.Report(55);
+                CheckLanguageMask(r, resolved);
+                pct?.Report(70);
+                CheckFileShas(r, ar, ct, log);
+                pct?.Report(95);
+            }
+
+            if (r.FailCount == 0)
+                Add(r, DiagLevel.Ok, "结论", "未发现结构性故障；容器、身份与抽查摘要均正常",
+                    "静态检查不能替代实机验证；若游戏仍异常，请按 skill 判据检查 exefs 代码或资源层");
+            else if (r.CanFixS2eUnder && r.FailCount == 1)
+                Add(r, DiagLevel.Info, "结论", "仅发现 S2E under 命名空间错误，可点「修复 S2E under 命名空间」输出新文件（原件不动）");
+            else
+                Add(r, DiagLevel.Warn, "结论", "存在无法由本工具自动修复的故障",
+                    "若是 UUID mismatch / 文件摘要不符 / 目录树异常，建议「解包 → 压制重建」；" +
+                    "若是 NPDM 身份问题，请先按诊断提示判断该动容器还是恢复干净 NPDM");
+
+            pct?.Report(100);
+            BuildLines(r);
+            return r;
+        }
+
+        // §8.1 / nup_inspect.py --check：S2E base 04...X001 期望精确 S1 under 01...X000。
+        // 仅当存在「同低 56 位但命名空间错误」的孪生包且无精确 under 时报警，
+        // 以免误伤 BOTW/TOTK 这类没有独立 S1 包、走 merged_romfs 的健康 S2E 包。
+        private static void CheckS2eUnder(DiagReport r, NupCore.NupStructure st)
+        {
+            if (st.BaseIndex < 0) return;
+            ulong bt = st.Pkgs[st.BaseIndex].Pkg.TitleId & ~0x800UL;
+            if ((bt >> 56) != 0x04) return;
+            ulong low12 = bt & 0xFFF;
+            if (low12 == 0 || low12 >= 0x10) return;
+
+            ulong s1 = (bt & Low48Mask) | S1Namespace;
+            bool hasUnder = st.Pkgs.Any(p => p.Pkg.Kind != 1 && p.Pkg.Kind != 2 && p.Pkg.TitleId == s1);
+            var wrong = st.Pkgs.Where(p => p.Pkg.Kind != 1 && p.Pkg.Kind != 2 &&
+                (p.Pkg.TitleId & Low56Mask) == (s1 & Low56Mask) &&
+                (p.Pkg.TitleId >> 56) != 0x01).ToList();
+
+            if (hasUnder)
+            {
+                Add(r, DiagLevel.Ok, "S2E under", $"S1 under 层存在: 0x{s1:X16}",
+                    "SeedSwap 可正常定位 S1 下层（完整游戏 + 升级叠加）");
+                return;
+            }
+            if (wrong.Count == 0)
+            {
+                Add(r, DiagLevel.Info, "S2E under", "无独立 S1 under 包",
+                    "合并式 S2E 包（走 merged_romfs），不属 §8.1 命名空间错误");
+                return;
+            }
+
+            foreach (var w in wrong)
+                Add(r, DiagLevel.Fail, "S2E under",
+                    $"pkg{w.Index} 命名空间错误: 0x{w.Pkg.TitleId:X16} → 应为 0x{s1:X16}",
+                    "S1 本体被错写成 04...X000，SeedSwap 找不到 under 层，只会安装约 1GB 升级补丁且无法运行（重打包也修不了）");
+            r.S2eUnderFixPkg = wrong[0].Index;
+            r.S2eUnderExpectedId = s1;
+            r.S2eUnderCurrentId = wrong[0].Pkg.TitleId;
+        }
+
+        // §8 / npdm_identity.py：两套独立校验
+        //   (1) ACI0.ProgramId == base.title_id & ~0x800（SeedSwap 名字校验）
+        //   (2) ACID.ProgramIdMin <= ACI0.ProgramId <= ACID.ProgramIdMax（内核签名校验）
+        // 并核对 exefs/main.npdm 与 meta TLV 0001 逐字节一致。
+        private static void CheckNpdm(DiagReport r, NupArchive ar, NupCore.NupStructure st, CancellationToken ct)
+        {
+            if (st.BaseIndex < 0) return;
+            var basePkg = ar.Packages[st.BaseIndex];
+            if (!basePkg.Files.TryGetValue("exefs/main.npdm", out int fi))
+            {
+                Add(r, DiagLevel.Info, "NPDM", $"pkg{st.BaseIndex} 无 exefs/main.npdm，跳过身份校验");
+                return;
+            }
+            var f = ar.Files[fi];
+            byte[] npdm;
+            try
+            {
+                using var s = ar.OpenFile(fi);
+                if (f.Size > MaxNpdmBytes) throw new InvalidDataException("NPDM 超过 32 MiB，跳过");
+                using var ms = new MemoryStream();
+                s.CopyTo(ms);
+                npdm = ms.ToArray();
+            }
+            catch (Exception ex)
+            {
+                Add(r, DiagLevel.Fail, "NPDM", "读取 exefs/main.npdm 失败", ex.Message);
+                return;
+            }
+            bool shaOk = f.Sha != null && NupCore.Sha256(npdm).SequenceEqual(f.Sha);
+            Add(r, shaOk ? DiagLevel.Ok : DiagLevel.Fail, "NPDM",
+                $"文件记录 #{fi} SHA-256",
+                $"size={f.Size} stored={f.Stored} codec={f.Codec} sha={Hex(f.Sha).Substring(0, Math.Min(16, Hex(f.Sha).Length))}…" +
+                (shaOk ? "" : "（记录摘要与实际数据不符）"));
+
+            if (npdm.Length < 0x80 || Ascii(npdm, 0, 4) != "META")
+            {
+                Add(r, DiagLevel.Fail, "NPDM", "不是有效 NPDM（缺少 META 魔数）");
+                return;
+            }
+            int aci = (int)NupCore.U32(npdm, 0x70);
+            int acid = (int)NupCore.U32(npdm, 0x78);
+            if (aci + 0x40 > npdm.Length || Ascii(npdm, aci, 4) != "ACI0")
+            {
+                Add(r, DiagLevel.Fail, "NPDM", "ACI0 块无效");
+                return;
+            }
+            ulong pid = NupCore.U64(npdm, aci + 0x10);
+            int magicAt = -1;
+            string sig = "unknown";
+            if (acid + 0x204 <= npdm.Length && Ascii(npdm, acid + 0x200, 4) == "ACID")
+            { magicAt = acid + 0x200; sig = "RSA-2048 / Switch 1"; }
+            else if (acid + 0x304 <= npdm.Length && Ascii(npdm, acid + 0x300, 4) == "ACID")
+            { magicAt = acid + 0x300; sig = "RSA-3072 / Switch 2"; }
+            if (magicAt < 0)
+            {
+                Add(r, DiagLevel.Fail, "NPDM", "ACID 魔数未找到（签名块损坏）",
+                    $"ACI0 ProgramId=0x{pid:X16}");
+                return;
+            }
+            ulong amin = NupCore.U64(npdm, magicAt + 0x10);
+            ulong amax = NupCore.U64(npdm, magicAt + 0x18);
+            bool inRange = amin <= pid && pid <= amax;
+            bool seedOk = pid == (basePkg.TitleId & ~0x800UL);
+
+            Add(r, DiagLevel.Info, "NPDM", $"签名: {sig}；ACI0 ProgramId=0x{pid:X16}；ACID 范围 0x{amin:X16}..0x{amax:X16}");
+            Add(r, seedOk ? DiagLevel.Ok : DiagLevel.Fail, "NPDM", "(1) SeedSwap 名字校验",
+                $"ACI0 0x{pid:X16} vs base title_id&~0x800 0x{basePkg.TitleId & ~0x800UL:X16}");
+            Add(r, inRange ? DiagLevel.Ok : DiagLevel.Fail, "NPDM", "(2) 内核 ACID 签名范围校验",
+                inRange ? "ACI0 在 RSA 签名的 ACID 范围内" : "ACI0 越出签名范围（NPDM 自相矛盾）");
+
+            var tlv1 = basePkg.Tlvs.FirstOrDefault(t => t.Type == 0x0001);
+            if (tlv1 == null)
+                Add(r, DiagLevel.Warn, "NPDM", "meta TLV 0001 缺失", "部分 packer 不写 0001；若 HOME 报错需补齐与 exefs/main.npdm 一致的副本");
+            else
+                Add(r, tlv1.Payload.SequenceEqual(npdm) ? DiagLevel.Ok : DiagLevel.Fail, "NPDM",
+                    $"meta TLV 0001 ({tlv1.Payload.Length} B) 与 exefs/main.npdm",
+                    tlv1.Payload.SequenceEqual(npdm) ? "逐字节一致" : "两份 NPDM 不一致，须同步");
+
+            if (!inRange)
+                Add(r, DiagLevel.Fail, "NPDM 处置建议", "先恢复原始/干净的 NPDM（exefs 文件与 TLV 0001 一起）",
+                    "ACID 范围被 RSA 签名锁死，不能只改明文 ACI0：那样 SeedSwap 放行但内核拒绝启动（能加 HOME、无法启动）");
+            else if (!seedOk)
+                Add(r, DiagLevel.Fail, "NPDM 处置建议", "NPDM 自洽，错的是容器 → 迁移整套容器 title_id 体系",
+                    $"按 NPDM 的 namespace（0x{pid:X16}）同步改全部 pkg title_id、NACP 内所有自身 ID、UUID 与 TOC SHA；不要改 NPDM 明文 ACI0");
+        }
+
+        // §2 D / §3 / §7 #20：每个声明的语言位必须有 name[i]，中文位是 13(zh-TW)/14(zh-CN)
+        private static void CheckLanguageMask(DiagReport r, NupCore.ResolvedMeta resolved)
+        {
+            if (resolved?.Nacp == null || resolved.Nacp.Length < 0x3080)
+            {
+                Add(r, DiagLevel.Warn, "语言掩码", "无有效 NACP（TLV 0002），无法核对语言掩码");
+                return;
+            }
+            byte[] nacp = resolved.Nacp;
+            uint mask = NupCore.U32(nacp, 0x302C);
+            var declaredNoName = new List<string>();
+            var namedNotDeclared = new List<string>();
+            for (int i = 0; i < 16; i++)
+            {
+                bool declared = (mask & (1u << i)) != 0;
+                bool hasName = false;
+                int e = i * 0x300;
+                for (int k = 0; k < 0x200 && e + k < nacp.Length; k++)
+                    if (nacp[e + k] != 0) { hasName = true; break; }
+                string tag = NupCore.LangNames[i].Split(' ')[0];
+                if (declared && !hasName) declaredNoName.Add(tag);
+                if (!declared && hasName) namedNotDeclared.Add(tag);
+            }
+            Add(r, DiagLevel.Info, "语言掩码", $"0x302C = 0x{mask:X4}；中文位 zh-TW(13)={((mask & (1u << 13)) != 0 ? "开" : "关")}、zh-CN(14)={((mask & (1u << 14)) != 0 ? "开" : "关")}");
+
+            if (declaredNoName.Count == 0 && namedNotDeclared.Count == 0)
+                Add(r, DiagLevel.Ok, "语言掩码", "16 槽名称与支持语言位完全一致");
+            if (declaredNoName.Count > 0)
+                Add(r, DiagLevel.Fail, "语言掩码", $"已声明支持但名称为空: {string.Join("、", declaredNoName)}",
+                    "HOME 可能显示空白或回退异常；应避免无脑设 0xFFFF，只声明有对应 name[i] 的语言位");
+            if (namedNotDeclared.Count > 0)
+                Add(r, DiagLevel.Warn, "语言掩码", $"有名称但未声明支持: {string.Join("、", namedNotDeclared)}",
+                    "系统 GetDesiredLanguage 不会返回未声明的语言；如需中文请勾选 bit13/bit14 并确保槽内有名称");
+
+            byte startup = nacp[0x3025];
+            Add(r, startup == 1 ? DiagLevel.Ok : DiagLevel.Warn, "语言掩码",
+                $"startup_user_account (0x3025) = {startup}",
+                startup == 1 ? null : "真机恒为 1；为 0 时点游戏不会弹「选择用户」");
+        }
+
+        // §6 收尾校验第 3 条：抽查 ≥3 条 file 记录的实际解压数据 SHA-256
+        private static void CheckFileShas(DiagReport r, NupArchive ar, CancellationToken ct, IProgress<string> log)
+        {
+            int n = ar.Files.Count;
+            if (n == 0) { Add(r, DiagLevel.Info, "摘要抽查", "归档中没有文件记录"); return; }
+            var picked = new List<int>();
+            void Pick(int i) { if (i >= 0 && i < n && !picked.Contains(i)) picked.Add(i); }
+            Pick(0); Pick(n / 2); Pick(n - 1);
+            if (picked.Count < 3) for (int i = 0; picked.Count < 3 && i < n; i++) Pick(i);
+            int bad = 0;
+            foreach (int idx in picked)
+            {
+                ct.ThrowIfCancellationRequested();
+                var f = ar.Files[idx];
+                log?.Report($"抽查文件记录 #{idx}（{f.Size:N0} B，codec={f.Codec}）…");
+                bool ok;
+                try
+                {
+                    using var s = ar.OpenFile(idx);
+                    byte[] sha = Sha256(s);
+                    ok = f.Sha != null && sha.SequenceEqual(f.Sha);
+                }
+                catch (Exception ex)
+                {
+                    ok = false;
+                    Add(r, DiagLevel.Fail, "摘要抽查", $"文件 #{idx} 解压失败", ex.Message);
+                    bad++;
+                    continue;
+                }
+                Add(r, ok ? DiagLevel.Ok : DiagLevel.Fail, "摘要抽查",
+                    $"文件 #{idx} size={f.Size:N0} codec={f.Codec}",
+                    ok ? $"sha={Hex(f.Sha).Substring(0, Math.Min(16, Hex(f.Sha).Length))}… 吻合"
+                       : $"实际 sha 与记录 sha={Hex(f.Sha)} 不符");
+                if (!ok) bad++;
+            }
+            if (bad > 0)
+                Add(r, DiagLevel.Fail, "摘要抽查", $"{bad}/{picked.Count} 条记录摘要不符",
+                    "file 记录 sha256 与实际 payload 不一致：按 §9 Case F 解包 → 压制重建，并逐文件对比 payload");
+        }
+
+        private static void BuildLines(DiagReport r)
+        {
+            var lines = new List<string> { "══ NUP 完整性诊断（只读） ══", $"文件: {r.Path}", $"大小: {r.Size:N0} 字节  pkg: {r.PkgCount}  文件记录: {r.FileCount}" };
+            string section = null;
+            foreach (var it in r.Items)
+            {
+                if (it.Section != section)
+                {
+                    section = it.Section;
+                    lines.Add($"── {section} ──");
+                }
+                string prefix = it.Level == DiagLevel.Fail ? "✗ FAIL" : it.Level == DiagLevel.Warn ? "! WARN"
+                              : it.Level == DiagLevel.Info ? "· INFO" : "✓ PASS";
+                lines.Add($"  [{prefix}] {it.Title}");
+                if (!string.IsNullOrEmpty(it.Detail))
+                    foreach (var dl in it.Detail.Split('\n'))
+                        lines.Add("          " + dl);
+            }
+            r.Lines = lines;
+        }
+
+        // §8.1 一键修复：把误写成 04...X000 的 S1 本体 pkg 改回 01...X000，
+        // 重算 UUID 与 TOC SHA；仅重写 superblock / TOC，payload 一字不动，输出新文件不覆盖源。
+        public static FixResult FixS2eUnderNamespace(string src, string dst, int pkgIndex,
+            IProgress<string> log = null, CancellationToken ct = default)
+        {
+            string source = Path.GetFullPath(src);
+            string target = Path.GetFullPath(dst);
+            if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("修复必须输出为新文件，不能覆盖源文件");
+            if (File.Exists(target))
+                throw new IOException("输出文件已存在，拒绝覆盖: " + target);
+
+            var info = NupCore.Inspect(source);
+            if (!info.SizeOk || !info.TocShaOk)
+                throw new InvalidDataException("源文件大小或 TOC SHA-256 不符，请先修复原包");
+            using (var ar = NupArchive.Open(source, ct))
+            {
+                if (pkgIndex < 0 || pkgIndex >= ar.Packages.Count)
+                    throw new ArgumentOutOfRangeException(nameof(pkgIndex));
+                var p = ar.Packages[pkgIndex];
+                if (p.Kind == 1 || p.Kind == 2 || p.Romfs == NupArchive.None)
+                    throw new InvalidDataException($"pkg{pkgIndex} 不是 base（或没有 romfs），不是 S1 under 误标");
+
+                ulong oldTid = p.TitleId;
+                ulong newTid = (oldTid & Low48Mask) | S1Namespace;
+                if (oldTid >> 56 != 0x04)
+                    throw new InvalidDataException($"pkg{pkgIndex} 当前命名空间不是 04，不属于本修复范围");
+                if (newTid == oldTid)
+                    throw new InvalidOperationException("目标 Title ID 与当前相同，无需修复");
+
+                var pkgs = info.Pkgs.Select(x => x.Clone()).ToList();
+                pkgs[pkgIndex].TitleId = newTid;
+                byte[] newUuid = NupCore.ComputeUuid(pkgs);
+                byte[] toc = (byte[])info.Toc.Clone();
+                NupCore.PutU64(toc, info.Pkgs[pkgIndex].Rec, newTid);
+                byte[] sb = (byte[])info.Sb.Clone();
+                NupCore.Sha256(toc).CopyTo(sb, 0x18);
+                newUuid.CopyTo(sb, 0x50);
+
+                log?.Report($"复制原文件到新文件（{info.Size / (1024.0 * 1024 * 1024):F2} GB）…");
+                Directory.CreateDirectory(Path.GetDirectoryName(target));
+                using (var fi = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20))
+                using (var fo = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+                {
+                    fi.CopyTo(fo, 1 << 20);
+                    fo.Flush(true);
+                    fo.Position = 0;
+                    fo.Write(sb, 0, sb.Length);
+                    fo.Position = (long)info.TocOffset;
+                    fo.Write(toc, 0, toc.Length);
+                    fo.Flush(true);
+                }
+
+                // 写后复验：superblock / TOC / UUID / 完整结构 / payload 抽样
+                var check = NupCore.Inspect(target);
+                if (!check.SizeOk || !check.TocShaOk || !check.Uuid.SequenceEqual(newUuid) ||
+                    check.Pkgs[pkgIndex].TitleId != newTid)
+                    throw new InvalidDataException("修复后容器校验失败");
+                using (var checkAr = NupArchive.Open(target, ct))
+                {
+                    if (checkAr.Packages.Count != ar.Packages.Count || checkAr.Files.Count != ar.Files.Count)
+                        throw new InvalidDataException("修复后结构不一致");
+                    using var fa = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
+                    using var fb = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 << 20);
+                    int[] samples = { 0, ar.Files.Count / 2, ar.Files.Count - 1 };
+                    foreach (int idx in samples.Distinct())
+                    {
+                        if (idx < 0 || ar.Files[idx].Size == 0) continue;
+                        var f = ar.Files[idx];
+                        int len = (int)Math.Min(f.Stored, 4096);
+                        byte[] a = new byte[len], b = new byte[len];
+                        fa.Position = (long)f.Offset; fa.ReadExactly(a, 0, len);
+                        fb.Position = (long)f.Offset; fb.ReadExactly(b, 0, len);
+                        if (!a.SequenceEqual(b)) throw new InvalidDataException($"payload 记录 #{idx} 发生变化");
+                    }
+                }
+                var res = new FixResult
+                {
+                    NewPath = target,
+                    PkgIndex = pkgIndex,
+                    OldTitleId = oldTid,
+                    NewTitleId = newTid,
+                    Lines = new List<string>
+                    {
+                        "══ S2E under 命名空间修复完成 ══",
+                        $"修复: pkg{pkgIndex} 0x{oldTid:X16} → 0x{newTid:X16}",
+                        $"新文件: {target}",
+                        $"UUID: {Hex(info.Uuid)} → {Hex(newUuid)}",
+                        "TOC SHA-256 已重算；仅 superblock / TOC 变更，payload 逐字节不变；原件未改动",
+                    },
+                };
+                return res;
+            }
+        }
+    }
+}

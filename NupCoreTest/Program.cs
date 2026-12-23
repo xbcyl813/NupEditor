@@ -290,10 +290,16 @@ class Program
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
                     if (topTabs.TabPages.Count != 2 || topTabs.TabPages[0].Text != "信息修改/压制nup" || topTabs.TabPages[1].Text != "解包")
                         throw new Exception("顶层标签应为「信息修改/压制nup」与「解包」");
-                    if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != "基础信息" ||
+                    if (subTabs.TabPages.Count != 5 || subTabs.TabPages[0].Text != "基础信息" ||
                         subTabs.TabPages[1].Text != "语言 / 掩码" || subTabs.TabPages[2].Text != "高级 NACP 字段" ||
-                        subTabs.TabPages[3].Text != "容器 / pkg 记录")
-                        throw new Exception("「信息修改/压制nup」内部应含 4 个子页");
+                        subTabs.TabPages[3].Text != "容器 / pkg 记录" || subTabs.TabPages[4].Text != "完整性诊断")
+                        throw new Exception("「信息修改/压制nup」内部应含 5 个子页（末页为完整性诊断）");
+                    if (((System.Windows.Forms.Button)F("btnDiagRun")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
+                        throw new Exception("完整性诊断子页初始按钮状态不正确（未选文件时仅报告区可见）");
+                    if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
+                        throw new Exception("诊断报告框应为只读");
                     Check("rbModeNup", true);
                     Check("rowNupSource", true);
                     Check("rowFolderSource", false);
@@ -613,6 +619,138 @@ class Program
                         if (Directory.Exists(root)) Directory.Delete(root, true);
                     }
                 }
+                if (args.Length >= 1 && args[0] == "test-diagnostics")
+                {
+                    string root = Path.Combine(Path.GetTempPath(), "nup_diag_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                    string src = Path.Combine(root, "src"), healthy = Path.Combine(root, "healthy.nup");
+                    string issues = Path.Combine(root, "issues.nup"), issues2 = Path.Combine(root, "issues2.nup");
+                    string bad = Path.Combine(root, "bad.nup");
+                    string fixedNup = Path.Combine(root, "bad_s2efix.nup");
+                    try
+                    {
+                        byte[] MakeNacp(uint mask, byte startup, params (int Slot, string Name)[] names)
+                        {
+                            var d = new byte[0x4000];
+                            d[0x3025] = startup;
+                            BitConverter.GetBytes(mask).CopyTo(d, 0x302C);
+                            System.Text.Encoding.UTF8.GetBytes("1.0.0").CopyTo(d, 0x3060);
+                            foreach (var (slot, name) in names)
+                                System.Text.Encoding.UTF8.GetBytes(name).CopyTo(d, slot * 0x300);
+                            return d;
+                        }
+                        byte[] MakeNpdm(ulong pid, ulong amin, ulong amax)
+                        {
+                            var d = new byte[0x300];
+                            System.Text.Encoding.ASCII.GetBytes("META").CopyTo(d, 0);
+                            BitConverter.GetBytes(0x80u).CopyTo(d, 0x70);   // ACI0 offset
+                            BitConverter.GetBytes(0x40u).CopyTo(d, 0x74);
+                            BitConverter.GetBytes(0xC0u).CopyTo(d, 0x78);   // ACID offset
+                            BitConverter.GetBytes(0x240u).CopyTo(d, 0x7C);
+                            System.Text.Encoding.ASCII.GetBytes("ACI0").CopyTo(d, 0x80);
+                            BitConverter.GetBytes(pid).CopyTo(d, 0x90);     // ACI0.ProgramId
+                            System.Text.Encoding.ASCII.GetBytes("ACID").CopyTo(d, 0x2C0); // acid+0x200 (RSA-2048)
+                            BitConverter.GetBytes(amin).CopyTo(d, 0x2D0);
+                            BitConverter.GetBytes(amax).CopyTo(d, 0x2D8);
+                            return d;
+                        }
+                        string MetaJson(params (int Type, byte[] Payload)[] tlvs) =>
+                            "[" + string.Join(",", tlvs.Select(t => $"[{t.Type},\"{Convert.ToBase64String(t.Payload)}\"]")) + "]";
+                        string ManifestJson(params (string Path, string Tid, uint Ver, byte Kind, string Meta)[] pkgs) =>
+                            "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[" + string.Join(",", pkgs.Select(p =>
+                                $"{{\"path\":\"{p.Path}\",\"title_id\":\"{p.Tid}\",\"version\":{p.Ver},\"kind\":{p.Kind},\"flags\":0,\"metadata\":{p.Meta}}}")) + "]}";
+                        void Write(string rel, byte[] data)
+                        {
+                            string full = Path.Combine(src, rel);
+                            Directory.CreateDirectory(Path.GetDirectoryName(full));
+                            File.WriteAllBytes(full, data);
+                        }
+
+                        // 场景 1：健康包（S1 base + DLC，NPDM/语言掩码/摘要全部自洽）
+                        byte[] npdm = MakeNpdm(0x0100E95004038000UL, 0x0100000000000000UL, 0x0100E9500403FFFFUL);
+                        byte[] nacp = MakeNacp(0x6001, 1, (0, "Game EN"), (13, "遊戲"), (14, "游戏"));
+                        Write("base/exefs/main.npdm", npdm);
+                        Write("base/romfs/a.bin", Enumerable.Range(0, 2048).Select(i => (byte)i).ToArray());
+                        Write("base/romfs/b.bin", Enumerable.Range(0, 1024).Select(i => (byte)(i * 3)).ToArray());
+                        Write("dlc/0100E95004039001/0/romfs/d.bin", Enumerable.Range(0, 512).Select(i => (byte)(i * 7)).ToArray());
+                        string meta0 = MetaJson((1, npdm), (2, nacp), (4, System.Text.Encoding.UTF8.GetBytes("1.0.0")));
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                            ManifestJson(("base", "0100E95004038000", 0x11000, 0, meta0),
+                                         ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
+                        NupArchive.Pack(src, healthy, new PackOptions { Level = 3, Verify = true });
+                        var rep = NupDiagnostics.Run(healthy);
+                        if (rep.FailCount != 0)
+                            throw new Exception("健康包不应有 FAIL:\n" + string.Join("\n", rep.Lines));
+                        int shaPass = rep.Items.Count(x => x.Section == "摘要抽查" && x.Level == DiagLevel.Ok);
+                        if (shaPass < 3) throw new Exception("应抽查至少 3 条 file 记录，实际 " + shaPass);
+                        if (!rep.Items.Any(x => x.Title.Contains("(1) SeedSwap 名字校验") && x.Level == DiagLevel.Ok) ||
+                            !rep.Items.Any(x => x.Title.Contains("(2) 内核 ACID 签名范围校验") && x.Level == DiagLevel.Ok) ||
+                            !rep.Items.Any(x => x.Title.Contains("meta TLV 0001") && x.Level == DiagLevel.Ok) ||
+                            !rep.Items.Any(x => x.Title.Contains("16 槽名称与支持语言位完全一致") && x.Level == DiagLevel.Ok))
+                            throw new Exception("健康包关键诊断项缺失或未通过");
+                        Console.WriteLine($"PASS: 健康包诊断 0 FAIL / {rep.WarnCount} WARN，摘要抽查 {shaPass} 条，NPDM 双校验 + 0001 一致 + 语言掩码一致");
+
+                        // 场景 2：语言掩码盲开 0xFFFF + startup=0 + NPDM 自相矛盾（ACI0 越出 ACID 范围）
+                        byte[] badNacp = MakeNacp(0xFFFE, 0, (0, "Only English"));
+                        byte[] badNpdm = MakeNpdm(0x0100E95004038000UL, 0x0400000000000000UL, 0x0400E9500403FFFFUL);
+                        Write("base/exefs/main.npdm", badNpdm);
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                            ManifestJson(("base", "0100E95004038000", 0x11000, 0, MetaJson((1, badNpdm), (2, badNacp))),
+                                         ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
+                        NupArchive.Pack(src, issues, new PackOptions { Level = 3, Verify = true });
+                        var rep2 = NupDiagnostics.Run(issues);
+                        if (!rep2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Fail) ||
+                            !rep2.Items.Any(x => x.Title.Contains("有名称但未声明支持") && x.Level == DiagLevel.Warn) ||
+                            !rep2.Items.Any(x => x.Title.Contains("startup_user_account") && x.Level == DiagLevel.Warn) ||
+                            !rep2.Items.Any(x => x.Title.Contains("内核 ACID 签名范围校验") && x.Level == DiagLevel.Fail) ||
+                            !rep2.Items.Any(x => x.Title.Contains("恢复原始/干净的 NPDM")))
+                            throw new Exception("语言掩码 / NPDM 故障未被正确诊断:\n" + string.Join("\n", rep2.Lines));
+                        // 决策树另一分支：NPDM 自洽但容器 title_id 体系错位 → 应改容器，不碰 NPDM
+                        byte[] selfNpdm = MakeNpdm(0x0100E95004038001UL, 0x0100000000000000UL, 0x0100E9500403FFFFUL);
+                        Write("base/exefs/main.npdm", selfNpdm);
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                            ManifestJson(("base", "0100E95004038000", 0x11000, 0, MetaJson((1, selfNpdm), (2, nacp))),
+                                         ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
+                        NupArchive.Pack(src, issues2, new PackOptions { Level = 3, Verify = true });
+                        var rep2b = NupDiagnostics.Run(issues2);
+                        if (!rep2b.Items.Any(x => x.Title.Contains("(1) SeedSwap 名字校验") && x.Level == DiagLevel.Fail) ||
+                            !rep2b.Items.Any(x => x.Title.Contains("(2) 内核 ACID 签名范围校验") && x.Level == DiagLevel.Ok) ||
+                            !rep2b.Items.Any(x => x.Title.Contains("迁移整套容器 title_id 体系")))
+                            throw new Exception("NPDM 自洽/容器错位分支诊断不正确:\n" + string.Join("\n", rep2b.Lines));
+                        uint noDonorMask = NupCore.U32(NupCore.BuildNacp(null, null, "1.0.0", null), 0x302C);
+                        if (noDonorMask != 0) throw new Exception("无 donor 且无名字时不应盲开 0xFFFF，实际 0x" + noDonorMask.ToString("X4"));
+                        Console.WriteLine($"PASS: 语言掩码盲开/漏声明、startup=0、NPDM 决策树两分支诊断正确；无 donor 掩码=0x{noDonorMask:X4}");
+
+                        // 场景 3：§8.1 S2E under 命名空间错误（双 kind=0）→ 一键修复 → 自动复验
+                        byte[] s2Npdm = MakeNpdm(0x0400E95004038001UL, 0x0400000000000000UL, 0x0400E9500403FFFFUL);
+                        byte[] s1Npdm = MakeNpdm(0x0100E95004038000UL, 0x0100000000000000UL, 0x0100E9500403FFFFUL);
+                        Write("base/exefs/main.npdm", s2Npdm);
+                        Write("base/romfs/patch.bin", Enumerable.Range(0, 2048).Select(i => (byte)(i ^ 0x5A)).ToArray());
+                        Write("under/exefs/main.npdm", s1Npdm);
+                        Write("under/romfs/full.bin", Enumerable.Range(0, 8192).Select(i => (byte)(i % 251)).ToArray());
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                            ManifestJson(("base", "0400E95004038001", 0x11000, 0, MetaJson((1, s2Npdm), (2, nacp))),
+                                         ("under", "0400E95004038000", 0, 0, MetaJson((1, s1Npdm), (2, nacp))),
+                                         ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
+                        NupArchive.Pack(src, bad, new PackOptions { Level = 3, Verify = true });
+                        var rep3 = NupDiagnostics.Run(bad);
+                        if (!rep3.CanFixS2eUnder || rep3.S2eUnderFixPkg != 1 ||
+                            rep3.S2eUnderExpectedId != 0x0100E95004038000UL ||
+                            rep3.S2eUnderCurrentId != 0x0400E95004038000UL || rep3.FailCount != 1)
+                            throw new Exception("未精确识别 §8.1 S2E under 命名空间错误:\n" + string.Join("\n", rep3.Lines));
+                        byte[] srcSha = NupCore.Sha256(File.ReadAllBytes(bad));
+                        var fix = NupDiagnostics.FixS2eUnderNamespace(bad, fixedNup, 1);
+                        if (fix.NewTitleId != 0x0100E95004038000UL || fix.OldTitleId != 0x0400E95004038000UL)
+                            throw new Exception("修复 Title ID 不对");
+                        if (!NupCore.Sha256(File.ReadAllBytes(bad)).SequenceEqual(srcSha))
+                            throw new Exception("修复不应改动源文件");
+                        var rep4 = NupDiagnostics.Run(fixedNup);
+                        if (rep4.FailCount != 0 || NupCore.Analyze(fixedNup).UnderIndex != 1)
+                            throw new Exception("修复后复验未通过:\n" + string.Join("\n", rep4.Lines));
+                        Console.WriteLine("PASS: §8.1 S2E under 命名空间错误识别 → 一键修复（payload/原件不变）→ 复验 0 FAIL / under=pkg1");
+                        return 0;
+                    }
+                    finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                }
                 if (args.Length >= 1 && args[0] == "test-s2e-archive")
                 {
                     string root = Path.Combine(Path.GetTempPath(), "nup_s2e_" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -655,6 +793,12 @@ class Program
                         return 0;
                     }
                     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                }
+                if (args.Length >= 2 && args[0] == "test-diagnose-file")
+                {
+                    var rep = NupDiagnostics.Run(args[1], new SyncProgress<string>(m => Console.WriteLine("  " + m)));
+                    foreach (var line in rep.Lines) Console.WriteLine(line);
+                    return 0;
                 }
                 if (args.Length >= 1 && args[0] == "test-open-only")
                 {

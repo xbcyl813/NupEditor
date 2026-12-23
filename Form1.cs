@@ -82,6 +82,14 @@ public partial class Form1 : Form
     private Label arcStatus = null;
     private CancellationTokenSource arcCts = null;
 
+    // 完整性诊断子页控件
+    private TextBox txtDiagNup = null, txtDiagReport = null;
+    private Button btnDiagRun = null, btnDiagFix = null, btnDiagCancel = null;
+    private ProgressBar diagProgress = null;
+    private Label diagStatus = null;
+    private CancellationTokenSource diagCts = null;
+    private DiagReport lastDiagReport = null;
+
     public Form1()
     {
         Text = "NUP 管理器";
@@ -101,7 +109,7 @@ public partial class Form1 : Form
         tabs = new TabControl { Dock = DockStyle.Fill };
         // 高 DPI GDI 缩放下切换标签页时，强制整页重绘以清除残影/杂色
         tabs.SelectedIndexChanged += (s, e) => { tabs.SelectedTab?.Invalidate(true); tabs.SelectedTab?.Update(); };
-        // 顶层仅两页：「信息修改/压制nup」（内部 4 个子页）与「解包」
+        // 顶层仅两页：「信息修改/压制nup」（内部 5 个子页）与「解包」
         var editPage = new TabPage("信息修改/压制nup");
         editTabs = new TabControl { Dock = DockStyle.Fill };
         editTabs.SelectedIndexChanged += (s, e) => { editTabs.SelectedTab?.Invalidate(true); editTabs.SelectedTab?.Update(); };
@@ -109,6 +117,7 @@ public partial class Form1 : Form
         editTabs.TabPages.Add(BuildLangTab());
         editTabs.TabPages.Add(BuildFieldsTab());
         editTabs.TabPages.Add(BuildContainerTab());
+        editTabs.TabPages.Add(BuildDiagnosticsTab());
         editPage.Controls.Add(editTabs);
         tabs.TabPages.Add(editPage);
         tabs.TabPages.Add(BuildArchiveTab());
@@ -124,7 +133,7 @@ public partial class Form1 : Form
         logPanel.Controls.Add(progress);
         logPanel.Controls.Add(lblStatus);
 
-        // 黑底日志 / 进度 / 状态条只放在第一个子页（基础信息），其余 3 个子页不显示
+        // 黑底日志 / 进度 / 状态条只放在第一个子页（基础信息），其余 4 个子页不显示
         editTabs.TabPages[0].Controls.Add(logPanel);
         Controls.Add(tabs);
         Log("提示：在首页顶部选择「修改方式」（默认 NUP 文件），界面会自动切换为对应布局。只改容器元数据（NACP / 图标 / TLV / pkg 记录），游戏本体不动。");
@@ -946,6 +955,204 @@ public partial class Form1 : Form
         return page;
     }
 
+    // ==================== 完整性诊断子页（只读体检 + S2E under 一键修复） ====================
+    private TabPage BuildDiagnosticsTab()
+    {
+        var page = new TabPage("完整性诊断");
+        var stack = MakeStack();
+        page.Controls.Add(stack);
+
+        AddStack(stack, MakeLabel("只读检查：容器 / S2E under 命名空间 / NPDM 身份 / 语言掩码 / 文件摘要抽查；修复只输出新文件，原件不动。", true), 22);
+        AddStack(stack, MakeRow("NUP 文件:", out txtDiagNup, "选择要诊断的 nup 文件…",
+            MakeButton("浏览…", 82, (s, e) =>
+            {
+                using var dlg = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*", Title = "选择要诊断的 NUP 文件" };
+                if (dlg.ShowDialog(this) == DialogResult.OK) SetDiagNup(dlg.FileName);
+            })), RowH + 4);
+        txtDiagNup.TextChanged += (s, e) =>
+        {
+            lastDiagReport = null;
+            if (btnDiagFix != null) btnDiagFix.Enabled = false;
+            UpdateModeUi();
+        };
+
+        // 按钮行与首页一致，用 50% / AutoSize / 50% 三列整体水平居中
+        var bar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var actionBar = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty,
+        };
+        btnDiagRun = MakeButton("开始诊断", 130, (s, e) => RunDiagnostics());
+        btnDiagRun.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        btnDiagFix = MakeButton("修复 S2E under 命名空间", 210, (s, e) => FixS2eUnder());
+        btnDiagCancel = MakeButton("取消诊断", 96, (s, e) => diagCts?.Cancel());
+        actionBar.Controls.Add(btnDiagRun);
+        actionBar.Controls.Add(btnDiagFix);
+        actionBar.Controls.Add(btnDiagCancel);
+        bar.Controls.Add(actionBar, 1, 0);
+        AddStack(stack, bar, RowH + 8);
+
+        // 诊断报告区占满剩余高度（黑底只读）
+        var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
+        txtDiagReport = new TextBox
+        {
+            Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = ScrollBars.Both, WordWrap = false,
+            Font = new Font("Consolas", 9),
+            BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220),
+        };
+        diagProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
+        diagStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true, Text = "就绪" };
+        reportPanel.Controls.Add(txtDiagReport);
+        reportPanel.Controls.Add(diagProgress);
+        reportPanel.Controls.Add(diagStatus);
+        int row = stack.RowStyles.Count;
+        stack.RowCount = row + 1;
+        stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        stack.Controls.Add(reportPanel, 0, row);
+
+        UpdateModeUi();
+        return page;
+    }
+
+    private void SetDiagNup(string path)
+    {
+        if (txtDiagNup == null) return;
+        txtDiagNup.Text = path;
+        txtDiagNup.ForeColor = SystemColors.WindowText;
+        txtDiagNup.SelectionStart = txtDiagNup.Text.Length;
+        lastDiagReport = null;
+        UpdateModeUi();
+    }
+
+    private void AppendDiag(string line)
+    {
+        if (txtDiagReport.InvokeRequired) { BeginInvoke(new Action<string>(AppendDiag), line); return; }
+        txtDiagReport.AppendText(line + "\r\n");
+        txtDiagReport.SelectionStart = txtDiagReport.Text.Length;
+        txtDiagReport.ScrollToCaret();
+    }
+
+    private void SetDiagProgress(int pct, string msg = null)
+    {
+        if (diagProgress.InvokeRequired) { BeginInvoke(new Action<int, string>(SetDiagProgress), pct, msg); return; }
+        diagProgress.Value = Math.Max(0, Math.Min(100, pct));
+        if (!string.IsNullOrEmpty(msg)) diagStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
+    }
+
+    private void RunDiagnostics()
+    {
+        string path = txtDiagNup?.Text?.Trim();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "完整性诊断", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (busy) return;
+        busy = true;
+        lastDiagReport = null;
+        diagCts = new CancellationTokenSource();
+        SetBusy(true);
+        txtDiagReport.Clear();
+        SetDiagProgress(0, "诊断中…");
+        Task.Run(() =>
+        {
+            try
+            {
+                var report = NupDiagnostics.Run(path,
+                    new Progress<string>(m => AppendDiag("  " + m)),
+                    new Progress<int>(p => SetDiagProgress(p)),
+                    diagCts.Token);
+                BeginInvoke(new Action(() =>
+                {
+                    lastDiagReport = report;
+                    txtDiagReport.Clear();
+                    foreach (var line in report.Lines) txtDiagReport.AppendText(line + "\r\n");
+                    txtDiagReport.SelectionStart = 0;
+                    diagStatus.Text = $"诊断完成：{report.FailCount} 项 FAIL / {report.WarnCount} 项 WARN" +
+                        (report.CanFixS2eUnder ? "（可修复 S2E under 命名空间）" : "");
+                    SetDiagProgress(100);
+                }));
+            }
+            catch (OperationCanceledException) { AppendDiag("已取消诊断"); }
+            catch (Exception ex) { AppendDiag("错误: " + ex.Message); }
+            finally
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    busy = false;
+                    diagCts?.Dispose();
+                    diagCts = null;
+                    SetBusy(false);
+                    if (diagStatus.Text == "诊断中…") diagStatus.Text = "就绪";
+                }));
+            }
+        });
+    }
+
+    private void FixS2eUnder()
+    {
+        var rep = lastDiagReport;
+        if (rep == null || !rep.CanFixS2eUnder || busy) return;
+        string src = rep.Path;
+        string dst = Path.Combine(Path.GetDirectoryName(src),
+            Path.GetFileNameWithoutExtension(src) + "_s2efix.nup");
+        if (File.Exists(dst))
+        {
+            MessageBox.Show(this, "默认修复输出已存在，请移走旧文件后再试：\n" + dst,
+                "完整性诊断", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        string msg =
+            $"将 pkg{rep.S2eUnderFixPkg} 的 Title ID 从 0x{rep.S2eUnderCurrentId:X16} 改为 0x{rep.S2eUnderExpectedId:X16}，\n" +
+            $"输出新文件：\n{dst}\n\n" +
+            "原件不动；只重写 superblock / TOC（重算 UUID 与 TOC SHA），游戏数据逐字节不变。确定继续吗？";
+        if (MessageBox.Show(this, msg, "修复 S2E under 命名空间", MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+        busy = true;
+        diagCts = new CancellationTokenSource();
+        SetBusy(true);
+        txtDiagReport.Clear();
+        SetDiagProgress(0, "修复中…");
+        string fixedPath = null;
+        Task.Run(() =>
+        {
+            try
+            {
+                var res = NupDiagnostics.FixS2eUnderNamespace(src, dst, rep.S2eUnderFixPkg,
+                    new Progress<string>(m => AppendDiag("  " + m)), diagCts.Token);
+                fixedPath = res.NewPath;
+                foreach (var line in res.Lines) AppendDiag(line);
+            }
+            catch (OperationCanceledException) { AppendDiag("已取消修复"); }
+            catch (Exception ex) { AppendDiag("修复失败: " + ex.Message); }
+            finally
+            {
+                BeginInvoke(new Action(() =>
+                {
+                    busy = false;
+                    diagCts?.Dispose();
+                    diagCts = null;
+                    SetBusy(false);
+                    if (fixedPath != null)
+                    {
+                        SetDiagNup(fixedPath);
+                        RunDiagnostics(); // 自动复验修复后的新文件
+                    }
+                    else diagStatus.Text = "就绪";
+                }));
+            }
+        });
+    }
+
     // 行容器：用单列多列格式的 TableLayoutPanel，行内所有控件（标签 / 文本框 / 按钮）
     // 共用同一行高 RowH，因此按钮高度与文本框高度严格一致，不随字体或 DPI 变化而错位。
     private TableLayoutPanel MakeRow(string label, out TextBox box, string placeholder, params Button[] rightButtons)
@@ -1160,6 +1367,10 @@ public partial class Form1 : Form
         if (cmbPackLevel != null) cmbPackLevel.Enabled = !busy;
         if (chkPackLargeRaw != null) chkPackLargeRaw.Enabled = !busy;
         if (chkPackVerify != null) chkPackVerify.Enabled = !busy;
+        if (btnDiagRun != null) btnDiagRun.Enabled = !busy &&
+            !string.IsNullOrWhiteSpace(txtDiagNup.Text) && File.Exists(txtDiagNup.Text);
+        if (btnDiagFix != null) btnDiagFix.Enabled = !busy && lastDiagReport != null && lastDiagReport.CanFixS2eUnder;
+        if (btnDiagCancel != null) btnDiagCancel.Enabled = busy && diagCts != null;
         SyncOutputForMode();
     }
 
@@ -1264,8 +1475,9 @@ public partial class Form1 : Form
                     Log("输出路径保持手动指定: " + txtOutput.Text);
                 }
             }
+            SetDiagNup(path); // 同步到「完整性诊断」子页，方便直接一键体检
             UpdateModeUi();
-            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器字段）");
+            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器 / 完整性诊断）");
         }
         catch (Exception ex) { sourceKind = SourceKind.None; UpdateModeUi(); Log("解析失败: " + ex.Message); }
     }

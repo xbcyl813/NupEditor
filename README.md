@@ -10,6 +10,7 @@
 - **Title ID 联网查询**：并行查询 US / GB / JP / HK 四个任天堂官方 eShop，获取游戏名、发行商、nsuid、支持语言与图标；更新补丁（`04...`）与 DLC（`05...`）ID 自动回退到对应游戏本体 ID 查询。
 - **本地图标副本**：联网下载并预处理为 256×256 JPEG 后，可同步保存到程序目录 `icon/`，文件名取官方英文名（冒号替换为 `-`，其余非法字符删除并防粘连补空格）。
 - **独立解包 / 压制**：按 pkg 勾选解包为 `control / exefs / romfs`，或从游戏文件夹压制 NUP；支持 raw / zstd（含多帧）/ LZ4B，逐文件 SHA-256 复验与 `.partial` 原子提交；压制时源文件夹只读，覆盖内容在内存中完成。
+- **完整性诊断与一键修复**：只读检查容器结构与摘要、S2E under 命名空间、NPDM 身份双校验、语言掩码与名称一致性，并抽查文件内容摘要；检测到 S2E under 命名空间错误时可一键输出修复后的新文件（原件不动）。
 
 ## 运行要求
 
@@ -34,7 +35,7 @@ dotnet build NupCoreTest/NupCoreTest.csproj -c Release
 dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- test-ui-mode
 ```
 
-`NupCoreTest` 包含 UI 布局、图标命名、Title ID 派生、GB 商店标题过滤、元数据读写、出版社、归档压制/解包、S2E 包归属校验与文件夹元数据等回归测试。
+`NupCoreTest` 包含 UI 布局、图标命名、Title ID 派生、GB 商店标题过滤、元数据读写、出版社、归档压制/解包、S2E 包归属校验、完整性诊断与修复、文件夹元数据等 12 项回归测试；另可用 `test-diagnose-file <nup>` 对任意文件做只读诊断。
 
 ## 文档
 
@@ -48,6 +49,7 @@ dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- tes
 | `Form1.cs` | WinForms 主界面、交互逻辑与图标副本保存 |
 | `NupCore.cs` | NUP 元数据解析、角色判定、NACP/TLV 构造与回写 |
 | `NupArchive.cs` | NUP 容器读取、解包、压制与校验 |
+| `NupDiagnostics.cs` | 只读完整性诊断与 S2E under 命名空间修复 |
 | `TitleIdLookup.cs` | 官方 eShop 查询、候选接口与页面解析 |
 | `IconProcessor.cs` | 图标下载与 256×256 JPEG 预处理 |
 | `Program.cs` | 程序入口 |
