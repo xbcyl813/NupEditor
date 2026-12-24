@@ -1221,41 +1221,22 @@ public partial class Form1 : Form
     }
 
     // 黑底日志/报告框不插入硬换行，完全由 RichTextBox.WordWrap 按当前宽度自动折行；
-    // 用段落悬挂缩进让续行始终与 "[✗ FAIL] " / "[HH:mm:ss] " 后的正文左端对齐，
-    // 拖动窗口改变宽度时自动重排、缩进不变。
+    // 实测 WinForms RichTextBox 的 SelectionHangingIndent 虽能读回数值，但 RichEdit 渲染不产生
+    // 悬挂效果（首行与续行会一起按 SelectionIndent 缩进），故改为所有行统一左端对齐、不缩进：
+    // 章节标题、[✗ FAIL] / [HH:mm:ss] 标签、明细及任意折行内容都贴左端，拖动窗口缩放时自动重排。
     private static void AppendWrapped(RichTextBox box, string text)
     {
         if (string.IsNullOrEmpty(text)) return;
-        int labelPx = TextRenderer.MeasureText("[✗ FAIL] ", box.Font).Width;
-        int timePx = TextRenderer.MeasureText("[00:00:00] ", box.Font).Width;
         foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
         {
-            if (raw.Length == 0) continue;
-            string line = raw;
-            int indent = 0, hanging = 0;
-            if (line.StartsWith("  [") && line.IndexOf("] ", 3, StringComparison.Ordinal) >= 0)
-            {
-                // 诊断检查点 "  [✗ FAIL] 标题"：首行从 0 起，续行与标签后正文像素对齐
-                line = line.Substring(2);
-                indent = labelPx; hanging = -labelPx;
-            }
-            else if (line.StartsWith("           "))
-            {
-                // 明细行：与 "[✗ FAIL] " 后正文像素对齐（去掉前导空格，避免双重缩进）
-                line = line.TrimStart(' ');
-                indent = labelPx;
-            }
-            else if (line.Length >= 11 && line[0] == '[')
-            {
-                int close = line.IndexOf("] ", StringComparison.Ordinal);
-                if (close >= 0 && close <= 10) { indent = timePx; hanging = -timePx; }
-            }
+            string line = raw.TrimStart(' ');
+            if (line.Length == 0) continue;
             int pos = box.TextLength;
             box.AppendText(line + "\r\n");
             box.SelectionStart = pos;
             box.SelectionLength = line.Length;
-            box.SelectionIndent = indent;
-            box.SelectionHangingIndent = hanging;
+            box.SelectionIndent = 0;
+            box.SelectionHangingIndent = 0;
             box.SelectionLength = 0;
         }
     }

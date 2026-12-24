@@ -307,7 +307,7 @@ class Program
                         if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.RichTextBoxScrollBars.Vertical)
                             throw new Exception(logName + " 应开启自动换行且仅保留垂直滚动条");
                     }
-                    // 自动折行 + 悬挂缩进：不插入固定宽度的硬换行，窗口缩放时重排不错乱
+                    // 自动折行 + 统一不缩进：不插入固定宽度的硬换行，窗口缩放时重排不错乱
                     var appendMi = typeof(Form1).GetMethod("AppendWrapped",
                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
                     var report = (System.Windows.Forms.RichTextBox)F("txtDiagReport");
@@ -318,14 +318,13 @@ class Program
                     if (logicalLines != 2)
                         throw new Exception("日志/报告不应插入固定宽度的硬换行，实际段落数 " + logicalLines +
                             "，文本: " + report.Text.Replace("\r", "<CR>").Replace("\n", "<LF>"));
-                    report.SelectionStart = 0;
-                    report.SelectionLength = 1;
-                    int labelPx = report.SelectionIndent, hangingPx = report.SelectionHangingIndent;
-                    report.SelectionStart = report.GetFirstCharIndexFromLine(1);
-                    report.SelectionLength = 1;
-                    int detailPx = report.SelectionIndent;
-                    if (labelPx <= 0 || hangingPx != -labelPx || detailPx != labelPx)
-                        throw new Exception($"悬挂缩进未让明细/续行与 [✗ FAIL] 后正文对齐: label={labelPx}, hanging={hangingPx}, detail={detailPx}");
+                    for (int li = 0; li < logicalLines; li++)
+                    {
+                        report.SelectionStart = report.GetFirstCharIndexFromLine(li);
+                        report.SelectionLength = 1;
+                        if (report.SelectionIndent != 0 || report.SelectionHangingIndent != 0)
+                            throw new Exception($"日志/报告应统一左端对齐、不缩进: 第 {li} 段 indent={report.SelectionIndent}, hanging={report.SelectionHangingIndent}");
+                    }
                     report.Clear();
                     Check("rbModeNup", true);
                     Check("rowNupSource", true);
