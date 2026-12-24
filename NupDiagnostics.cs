@@ -158,6 +158,7 @@ namespace NupEditor
                 Add(r, DiagLevel.Info, "结论", "仅发现 S2E under 命名空间错误，可点「修复 S2E under 命名空间」输出新文件（原件不动）");
             else
                 Add(r, DiagLevel.Warn, "结论", "存在无法由本工具自动修复的故障",
+                    "若是语言掩码 / 名称不一致，请切到「信息修改/压制nup」→「语言 / 掩码」子页手动修正后另存新文件；" +
                     "若是 UUID mismatch / 文件摘要不符 / 目录树异常，建议「解包 → 压制重建」；" +
                     "若是 NPDM 身份问题，请先按诊断提示判断该动容器还是恢复干净 NPDM");
 
@@ -320,10 +321,11 @@ namespace NupEditor
                 Add(r, DiagLevel.Ok, "语言掩码", "16 槽名称与支持语言位完全一致");
             if (declaredNoName.Count > 0)
                 Add(r, DiagLevel.Fail, "语言掩码", $"已声明支持但名称为空: {string.Join("、", declaredNoName)}",
-                    "HOME 可能显示空白或回退异常；应避免无脑设 0xFFFF，只声明有对应 name[i] 的语言位");
+                    "HOME 可能显示空白或回退异常；请切到「信息修改/压制nup」→「语言 / 掩码」子页修正：" +
+                    "若首页尚未打开此 NUP，先在「基础信息」页打开同一个文件，再补齐上述语言的名称或取消勾选对应支持语言位，最后另存为新文件（诊断页只读，不会自动改写）");
             if (namedNotDeclared.Count > 0)
                 Add(r, DiagLevel.Warn, "语言掩码", $"有名称但未声明支持: {string.Join("、", namedNotDeclared)}",
-                    "系统 GetDesiredLanguage 不会返回未声明的语言；如需中文请勾选 bit13/bit14 并确保槽内有名称");
+                    "系统 GetDesiredLanguage 不会返回未声明的语言；可在「信息修改/压制nup」→「语言 / 掩码」子页勾选对应语言位（如需中文请勾选 bit13/bit14 并确保槽内有名称），另存为新文件");
 
             byte startup = nacp[0x3025];
             Add(r, startup == 1 ? DiagLevel.Ok : DiagLevel.Warn, "语言掩码",

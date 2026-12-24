@@ -845,7 +845,8 @@ class Program
                                          ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
                         NupArchive.Pack(src, issues, new PackOptions { Level = 3, Verify = true });
                         var rep2 = NupDiagnostics.Run(issues);
-                        if (!rep2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Fail) ||
+                        if (!rep2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Fail &&
+                                                 (x.Detail ?? "").Contains("语言 / 掩码")) ||
                             !rep2.Items.Any(x => x.Title.Contains("有名称但未声明支持") && x.Level == DiagLevel.Warn) ||
                             !rep2.Items.Any(x => x.Title.Contains("startup_user_account") && x.Level == DiagLevel.Warn) ||
                             !rep2.Items.Any(x => x.Title.Contains("内核 ACID 签名范围校验") && x.Level == DiagLevel.Fail) ||
