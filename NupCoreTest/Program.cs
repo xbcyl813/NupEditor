@@ -648,6 +648,34 @@ class Program
                             ar2.Verify();
                         }
                         Console.WriteLine($"二次压制并复验通过: {pack2.Size:N0} 字节");
+
+                        // 真实 dump 的 root 目录名可以是文件夹名（如 "base" / "262144" / "0"），
+                        // SeedSwap 只要求非空名字合法，不要求 root 名为空。
+                        string namedRoot = Path.Combine(root, "named-root.nup");
+                        byte[] origAll = File.ReadAllBytes(nup);
+                        int tocSize = (int)BitConverter.ToUInt64(origAll, 0x10);
+                        byte[] tocBytes = origAll.Skip(0x80).Take(tocSize).ToArray();
+                        int pkgDirsOff = 0x30 + 0x40; // 1 个 pkg 记录之后
+                        uint nameOff = BitConverter.ToUInt32(tocBytes, pkgDirsOff + 0x18);
+                        uint nameLen = BitConverter.ToUInt32(tocBytes, pkgDirsOff + 0x18 + 4);
+                        BitConverter.GetBytes(nameOff).CopyTo(tocBytes, pkgDirsOff);
+                        BitConverter.GetBytes(nameLen).CopyTo(tocBytes, pkgDirsOff + 4);
+                        File.Copy(nup, namedRoot, true);
+                        using (var sha = System.Security.Cryptography.SHA256.Create())
+                        using (var fs = new FileStream(namedRoot, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            fs.Position = 0x18;
+                            fs.Write(sha.ComputeHash(tocBytes), 0, 0x20);
+                            fs.Position = 0x80;
+                            fs.Write(tocBytes, 0, tocBytes.Length);
+                        }
+                        using (var ar3 = NupArchive.Open(namedRoot))
+                        {
+                            ar3.Verify();
+                            if (ar3.Packages.Count != 1 || ar3.Files.Count != 7)
+                                throw new Exception("非空根名包解析结果不符");
+                        }
+                        Console.WriteLine("非空根名包（真实 dump 风格）解析与复验通过");
                         Console.WriteLine("PASS: 原生 C# 解包 / 压制 / 去重 / 复验全流程");
                         return 0;
                     }

@@ -151,11 +151,9 @@ namespace NupEditor
         private static void SafeName(string name, bool root = false)
         {
             if (name == null) throw new InvalidDataException("归档中出现空文件名");
-            if (root)
-            {
-                if (name != "") throw new InvalidDataException("根包名不为空");
-                return;
-            }
+            // SeedSwap 允许 root 目录为空名，也允许为 dump 文件夹名（如 "base" / "262144" / "0"）；
+            // 非空根名只需满足与其他目录名相同的安全规则。
+            if (root && name.Length == 0) return;
             if (name.Length == 0 || name == "." || name == ".." ||
                 name.IndexOfAny(new[] { '/', '\\', '\0', '<', '>', '"', ':', '|', '?', '*' }) >= 0)
                 throw new InvalidDataException("归档中包含不安全的文件名: " + name);
