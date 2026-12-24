@@ -758,6 +758,58 @@ class Program
                                 throw new Exception("共享文件节点未被两个目录路径正确引用");
                         }
                         Console.WriteLine("多目录共享文件节点（更新包去重）解析与复验通过");
+
+                        // 真实大包变体：TOC 可位于文件末尾（sb[0x08] = fileSize - tocSize，而非固定 128）
+                        string endToc = Path.Combine(root, "end-toc.nup");
+                        long endTocOff = new FileInfo(nup).Length; // 追加到末尾，避免与原有 meta/extent 重叠
+                        File.Copy(nup, endToc, true);
+                        using (var sha = System.Security.Cryptography.SHA256.Create())
+                        using (var fs = new FileStream(endToc, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            fs.Position = 0x08;
+                            fs.Write(BitConverter.GetBytes((ulong)endTocOff), 0, 8);
+                            fs.Position = 0x18;
+                            fs.Write(sha.ComputeHash(tocBytes), 0, 0x20);
+                            fs.Position = 0x40;
+                            fs.Write(BitConverter.GetBytes((ulong)(endTocOff + tocBytes.Length)), 0, 8);
+                            fs.Position = endTocOff;
+                            fs.Write(tocBytes, 0, tocBytes.Length);
+                        }
+                        using (var ar6 = NupArchive.Open(endToc))
+                        {
+                            ar6.Verify();
+                            if (ar6.Files.Count != 7) throw new Exception("末尾 TOC 包解析结果不符");
+                        }
+                        Console.WriteLine("末尾 TOC 布局包（sb[0x08] != 128）解析与复验通过");
+
+                        // 真实大包变体：文件 extent offset 不必 16 字节对齐，且子项不要求全局名称排序
+                        string variantToc = Path.Combine(root, "variant.nup");
+                        byte[] vToc = (byte[])tocBytes.Clone();
+                        int firstRec = filesOff; // f0 独占 extent，收缩 1 字节不会与去重记录重叠
+                        ulong vOff = BitConverter.ToUInt64(vToc, firstRec + 16);
+                        ulong vStored = BitConverter.ToUInt64(vToc, firstRec + 24);
+                        if (vStored <= 2) throw new Exception("变体测试文件记录太短");
+                        BitConverter.GetBytes(vOff + 1).CopyTo(vToc, firstRec + 16);
+                        BitConverter.GetBytes(vStored - 1).CopyTo(vToc, firstRec + 24);
+                        int dFirst2 = (int)BitConverter.ToUInt32(vToc, pkgDirsOff + sharedDataDir * 0x18 + 8);
+                        int s0 = childOff + dFirst2 * 4, s1 = s0 + 4;
+                        uint c0 = BitConverter.ToUInt32(vToc, s0), c1 = BitConverter.ToUInt32(vToc, s1);
+                        BitConverter.GetBytes(c1).CopyTo(vToc, s0);
+                        BitConverter.GetBytes(c0).CopyTo(vToc, s1);
+                        File.Copy(nup, variantToc, true);
+                        using (var sha = System.Security.Cryptography.SHA256.Create())
+                        using (var fs = new FileStream(variantToc, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            fs.Position = 0x18;
+                            fs.Write(sha.ComputeHash(vToc), 0, 0x20);
+                            fs.Position = 0x80;
+                            fs.Write(vToc, 0, vToc.Length);
+                        }
+                        using (var ar7 = NupArchive.Open(variantToc))
+                        {
+                            if (ar7.Files.Count != 7) throw new Exception("非对齐/乱序包解析结果不符");
+                        }
+                        Console.WriteLine("非 16 对齐 extent + 子项未排序（无重名）包解析通过");
                         Console.WriteLine("PASS: 原生 C# 解包 / 压制 / 去重 / 复验全流程");
                         return 0;
                     }

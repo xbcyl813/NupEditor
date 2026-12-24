@@ -194,10 +194,13 @@ namespace NupEditor
             uint pkgCount = BitConverter.ToUInt32(sb, 0x48);
             uint sbFlags = BitConverter.ToUInt32(sb, 0x4C);
             Uuid = sb.Skip(0x50).Take(0x10).ToArray();
-            Require(headerSize >= 128 && version >= 1 && tocOff == headerSize && sbFlags == 0, "不支持的 NUP superblock");
+            // TOC 通常紧跟 superblock（tocOff == headerSize），但也可位于文件末尾（tocOff == fileSize - tocSize），
+            // SeedSwap 直接按 sb[0x08] 定位，不要求固定为 128。
+            Require(headerSize >= 128 && version >= 1 && sbFlags == 0, "不支持的 NUP superblock");
             for (int i = 0x60; i < 0x80; i++) Require(sb[i] == 0, "superblock 保留字段非零");
             Require(fileSize == (ulong)Size && tocSize >= 0x30 && tocSize <= MaxToc, "NUP 大小或 TOC 长度无效");
-            Require(BlobOffset % 16 == 0 && BlobOffset >= tocOff + tocSize && BlobOffset <= fileSize, "NUP blob 偏移无效");
+            Require(tocOff >= headerSize && tocOff <= fileSize - tocSize, "NUP TOC 偏移无效");
+            Require(BlobOffset % 16 == 0 && BlobOffset >= headerSize && BlobOffset <= fileSize, "NUP blob 偏移无效");
             Require(pkgCount > 0 && pkgCount <= 4096, "NUP pkg 数量无效");
 
             byte[] toc = ReadAt(tocOff, (int)tocSize);
@@ -223,6 +226,7 @@ namespace NupEditor
             }
 
             var regions = new List<(ulong Start, ulong End, string Tag)>();
+            regions.Add((tocOff, tocOff + tocSize, "toc"));
             int at = 0x30;
             for (int i = 0; i < (int)pkgCount; i++)
             {
@@ -286,7 +290,9 @@ namespace NupEditor
                     Require(off == 0 && stored == 0 && codec == 0, "空文件的 extent 无效");
                 else
                 {
-                    Require(off >= BlobOffset && off % 16 == 0 && stored > 0 && stored <= fileSize - off,
+                    // SeedSwap 不要求文件 extent 16 字节对齐（真实大包中大量 non-16 对齐的合法记录），
+                    // 只要求落在 blob 区内且不越界；实际重叠由 regions 统一检查。
+                    Require(off >= BlobOffset && stored > 0 && stored <= fileSize - off,
                         $"文件 extent 越界: i={i} off={off} stored={stored} size={size} blobOff={BlobOffset} fileSize={fileSize}");
                     Require(codec != 0 || stored == size, "raw 文件长度不符");
                     var key = (off, off + stored);
@@ -306,7 +312,7 @@ namespace NupEditor
             at += (int)fileCount * 0x50;
             regions.Sort((a, b) => a.Start.CompareTo(b.Start));
             for (int i = 1; i < regions.Count; i++)
-                Require(regions[i - 1].End <= regions[i].Start, "归档内 extent / meta 重叠");
+                Require(regions[i - 1].End <= regions[i].Start, "归档内 extent / meta / TOC 重叠");
 
             var children = new uint[slots];
             for (int i = 0; i < slots; i++) children[i] = BitConverter.ToUInt32(toc, at + i * 4);
@@ -325,7 +331,9 @@ namespace NupEditor
                     dirPaths[node] = path;
                     if (prefix.Length > 0) pkg.Directories.Add(prefix);
                     var (_, first, count) = dirs[node];
-                    byte[] prev = null;
+                    // SeedSwap 不要求子项按名称全局排序（真实包常见「先列子目录、再列文件」，
+                    // 两组各自有序但合并后无序）；只须保证同一目录内无同名子项，避免解包路径冲突。
+                    var seenLabels = new HashSet<string>(StringComparer.Ordinal);
                     for (uint s = first; s < first + count; s++)
                     {
                         Require(usedSlots.Add((int)s), "目录子项区间重叠");
@@ -333,9 +341,7 @@ namespace NupEditor
                         Require(child < dirCount + fileCount, "子项节点 ID 无效");
                         string label = child < dirCount ? dirs[(int)child].Name : Files[(int)(child - dirCount)].Name;
                         SafeName(label);
-                        byte[] raw = Encoding.UTF8.GetBytes(label);
-                        Require(prev == null || CompareBytes(prev, raw) < 0, "子项名称重复或未排序: " + label);
-                        prev = raw;
+                        Require(seenLabels.Add(label), "子项名称重复: " + label);
                         string childPath = prefix.Length == 0 ? label : prefix + "/" + label;
                         if (child < dirCount) Walk((int)child, childPath, depth + 1);
                         else
