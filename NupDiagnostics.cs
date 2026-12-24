@@ -110,7 +110,8 @@ namespace NupEditor
                 ar = NupArchive.Open(r.Path, ct);
                 r.FileCount = ar.Files.Count;
                 Add(r, DiagLevel.Ok, "容器", "目录树 / extent / pkg 归属完整校验",
-                    $"{ar.Packages.Count} pkg，{ar.Files.Count} 条文件记录，未压缩总量 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB");
+                    $"{ar.Packages.Count} pkg，{ar.Files.Count} 条文件记录，未压缩总量 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB" +
+                    (ar.SharedFileNodes > 0 ? $"；{ar.SharedFileNodes} 个文件节点被多目录共享（更新包去重复用，正常）" : ""));
                 if (ar.OrphanDirs > 0 || ar.OrphanFiles > 0 || ar.UnusedSlots > 0)
                     Add(r, DiagLevel.Warn, "容器", "TOC 含未引用节点（冗余，非故障）",
                         $"{ar.OrphanDirs} 个未引用目录、{ar.OrphanFiles} 条未引用文件记录、{ar.UnusedSlots} 个未使用子项槽；" +

@@ -117,6 +117,8 @@ namespace NupEditor
         public int OrphanDirs { get; private set; }
         public int OrphanFiles { get; private set; }
         public int UnusedSlots { get; private set; }
+        // 更新包等合法 NUP 会让多个目录的 child slot 指向同一条文件记录（去重复用）；目录节点仍不可共享。
+        public int SharedFileNodes { get; private set; }
 
         private NupArchive(string path)
         {
@@ -309,7 +311,8 @@ namespace NupEditor
             var children = new uint[slots];
             for (int i = 0; i < slots; i++) children[i] = BitConverter.ToUInt32(toc, at + i * 4);
 
-            var usedNodes = new HashSet<int>();
+            var usedDirs = new HashSet<int>();
+            var fileRefs = new Dictionary<int, int>();
             var usedSlots = new HashSet<int>();
             foreach (var pkg in Packages)
             {
@@ -317,7 +320,7 @@ namespace NupEditor
                 var dirPaths = new Dictionary<int, string>();
                 void Walk(int node, string prefix, int depth)
                 {
-                    Require(node < dirCount + fileCount && usedNodes.Add(node) && depth < 256, "目录树有环、共享节点或层级过深");
+                    Require(node < dirCount && usedDirs.Add(node) && depth < 256, "目录树有环、共享目录节点或层级过深");
                     string path = prefix.Length == 0 ? "" : prefix;
                     dirPaths[node] = path;
                     if (prefix.Length > 0) pkg.Directories.Add(prefix);
@@ -337,8 +340,11 @@ namespace NupEditor
                         if (child < dirCount) Walk((int)child, childPath, depth + 1);
                         else
                         {
-                            Require(usedNodes.Add((int)child), "文件节点被共享");
-                            pkg.Files[childPath] = (int)(child - dirCount);
+                            // SeedSwap 的 check_tree 在遍历完一个目录后释放文件节点标记，
+                            // 因此同一条文件记录可被多个目录/多个 pkg 合法共享（更新包去重复用）。
+                            int fi = (int)(child - dirCount);
+                            fileRefs[fi] = fileRefs.TryGetValue(fi, out int n) ? n + 1 : 1;
+                            pkg.Files[childPath] = fi;
                         }
                     }
                 }
@@ -348,9 +354,10 @@ namespace NupEditor
             }
             // SeedSwap 只从各 pkg 的 root 遍历目录树，不要求 TOC 中所有 dir/file 节点都被引用，
             // 也不要求 children 数组末尾没有预留空槽；修复/替换 pkg 后留下的旧节点属正常冗余。
-            OrphanDirs = (int)dirCount - usedNodes.Count(n => n < dirCount);
-            OrphanFiles = (int)fileCount - usedNodes.Count(n => n >= dirCount);
+            OrphanDirs = (int)dirCount - usedDirs.Count;
+            OrphanFiles = (int)fileCount - fileRefs.Count;
             UnusedSlots = slots - usedSlots.Count;
+            SharedFileNodes = fileRefs.Count(kv => kv.Value > 1);
         }
 
         private void ValidatePackages()

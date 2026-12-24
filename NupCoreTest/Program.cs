@@ -708,6 +708,56 @@ class Program
                                 throw new Exception($"未引用节点统计不符: files={ar4.OrphanFiles}, slots={ar4.UnusedSlots}");
                         }
                         Console.WriteLine("含未引用节点与预留空槽的包（修复残留）解析与复验通过");
+
+                        // 更新包等合法 NUP 允许多个目录的 child slot 指向同一条文件记录（SeedSwap check_tree 释放文件节点标记）
+                        string sharedRoot = Path.Combine(root, "shared-file.nup");
+                        byte[] sharedToc = (byte[])tocBytes.Clone();
+                        int fileCount = (int)BitConverter.ToUInt64(sharedToc, 0x10);
+                        int filesOff = pkgDirsOff + dirCount * 0x18;
+                        int childOff = filesOff + fileCount * 0x50;
+                        int slots = (int)(poolOff - childOff) / 4;
+                        int sharedDataDir = -1, sharedExefsDir = -1;
+                        for (int i = 1; i < dirCount; i++)
+                        {
+                            int r = pkgDirsOff + i * 0x18;
+                            uint no = BitConverter.ToUInt32(sharedToc, r), nl = BitConverter.ToUInt32(sharedToc, r + 4);
+                            string dn = System.Text.Encoding.UTF8.GetString(sharedToc, (int)poolOff + (int)no, (int)nl);
+                            uint first = BitConverter.ToUInt32(sharedToc, r + 8);
+                            if (dn == "data" && first < slots) sharedDataDir = i;
+                            if (dn == "exefs" && first < slots) sharedExefsDir = i;
+                        }
+                        if (sharedDataDir < 0 || sharedExefsDir < 0) throw new Exception("未找到 data / exefs 目录");
+                        uint dFirst = BitConverter.ToUInt32(sharedToc, pkgDirsOff + sharedDataDir * 0x18 + 8);
+                        uint eFirst = BitConverter.ToUInt32(sharedToc, pkgDirsOff + sharedExefsDir * 0x18 + 8);
+                        uint childD0 = BitConverter.ToUInt32(sharedToc, childOff + (int)dFirst * 4);
+                        uint childE0 = BitConverter.ToUInt32(sharedToc, childOff + (int)eFirst * 4);
+                        if (childD0 < dirCount || childE0 < dirCount) throw new Exception("首个子项不是文件节点");
+                        int fD0 = (int)(childD0 - dirCount), fE0 = (int)(childE0 - dirCount);
+                        uint nameOffD0 = BitConverter.ToUInt32(sharedToc, filesOff + fD0 * 0x50);
+                        uint nameLenD0 = BitConverter.ToUInt32(sharedToc, filesOff + fD0 * 0x50 + 4);
+                        // 让 exefs 首个子项与 data 首个子项同名，并把 data 的首个子项改为指向 exefs 的文件节点
+                        BitConverter.GetBytes(nameOffD0).CopyTo(sharedToc, filesOff + fE0 * 0x50);
+                        BitConverter.GetBytes(nameLenD0).CopyTo(sharedToc, filesOff + fE0 * 0x50 + 4);
+                        BitConverter.GetBytes(1u).CopyTo(sharedToc, pkgDirsOff + sharedExefsDir * 0x18 + 12);
+                        BitConverter.GetBytes(childE0).CopyTo(sharedToc, childOff + (int)dFirst * 4);
+                        File.Copy(nup, sharedRoot, true);
+                        using (var sha = System.Security.Cryptography.SHA256.Create())
+                        using (var fs = new FileStream(sharedRoot, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            fs.Position = 0x18;
+                            fs.Write(sha.ComputeHash(sharedToc), 0, 0x20);
+                            fs.Position = 0x80;
+                            fs.Write(sharedToc, 0, sharedToc.Length);
+                        }
+                        using (var ar5 = NupArchive.Open(sharedRoot))
+                        {
+                            ar5.Verify();
+                            if (ar5.SharedFileNodes != 1 || ar5.OrphanFiles < 1)
+                                throw new Exception($"共享文件节点统计不符: shared={ar5.SharedFileNodes}, orphan={ar5.OrphanFiles}");
+                            if (ar5.Packages[0].Files.Values.Count(v => v == fE0) != 2)
+                                throw new Exception("共享文件节点未被两个目录路径正确引用");
+                        }
+                        Console.WriteLine("多目录共享文件节点（更新包去重）解析与复验通过");
                         Console.WriteLine("PASS: 原生 C# 解包 / 压制 / 去重 / 复验全流程");
                         return 0;
                     }
