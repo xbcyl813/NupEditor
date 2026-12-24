@@ -111,6 +111,10 @@ namespace NupEditor
                 r.FileCount = ar.Files.Count;
                 Add(r, DiagLevel.Ok, "容器", "目录树 / extent / pkg 归属完整校验",
                     $"{ar.Packages.Count} pkg，{ar.Files.Count} 条文件记录，未压缩总量 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB");
+                if (ar.OrphanDirs > 0 || ar.OrphanFiles > 0 || ar.UnusedSlots > 0)
+                    Add(r, DiagLevel.Warn, "容器", "TOC 含未引用节点（冗余，非故障）",
+                        $"{ar.OrphanDirs} 个未引用目录、{ar.OrphanFiles} 条未引用文件记录、{ar.UnusedSlots} 个未使用子项槽；" +
+                        "SeedSwap 仅从 pkg root 遍历，不影响读取，通常为修复/替换 pkg 后的旧节点残留；如需清理可用「解包 → 压制」重建");
                 st = NupCore.Analyze(info, r.Path);
                 resolved = NupCore.Resolve(st);
                 Add(r, DiagLevel.Info, "容器", "SeedSwap 角色", st.DescribeRoles());

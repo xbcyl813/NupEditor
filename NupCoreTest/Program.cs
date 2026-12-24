@@ -284,7 +284,7 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.02  2026-12-23") throw new Exception("程序标题应为「NUP 管理器 v1.02  2026-12-23」，实际: " + f.Text);
+                    if (f.Text != "NUP 管理器 v1.02  2026-12-24") throw new Exception("程序标题应为「NUP 管理器 v1.02  2026-12-24」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
@@ -676,6 +676,38 @@ class Program
                                 throw new Exception("非空根名包解析结果不符");
                         }
                         Console.WriteLine("非空根名包（真实 dump 风格）解析与复验通过");
+
+                        // 修复/替换 pkg 后 TOC 可能残留未引用节点与预留空槽，SeedSwap 允许，不应拒绝打开
+                        string orphanRoot = Path.Combine(root, "orphan-root.nup");
+                        byte[] orphanToc = (byte[])tocBytes.Clone();
+                        uint poolOff = (uint)BitConverter.ToUInt64(orphanToc, 0x18);
+                        int dirCount = (int)BitConverter.ToUInt64(orphanToc, 8);
+                        int dataDir = -1;
+                        for (int i = 0; i < dirCount; i++)
+                        {
+                            int r = pkgDirsOff + i * 0x18;
+                            uint no = BitConverter.ToUInt32(orphanToc, r), nl = BitConverter.ToUInt32(orphanToc, r + 4);
+                            if (System.Text.Encoding.UTF8.GetString(orphanToc, (int)poolOff + (int)no, (int)nl) == "data") { dataDir = i; break; }
+                        }
+                        if (dataDir < 0) throw new Exception("未找到 data 目录");
+                        int countOff = pkgDirsOff + dataDir * 0x18 + 12;
+                        BitConverter.GetBytes(BitConverter.ToUInt32(orphanToc, countOff) - 1).CopyTo(orphanToc, countOff);
+                        File.Copy(nup, orphanRoot, true);
+                        using (var sha = System.Security.Cryptography.SHA256.Create())
+                        using (var fs = new FileStream(orphanRoot, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            fs.Position = 0x18;
+                            fs.Write(sha.ComputeHash(orphanToc), 0, 0x20);
+                            fs.Position = 0x80;
+                            fs.Write(orphanToc, 0, orphanToc.Length);
+                        }
+                        using (var ar4 = NupArchive.Open(orphanRoot))
+                        {
+                            ar4.Verify();
+                            if (ar4.OrphanFiles != 1 || ar4.UnusedSlots != 1)
+                                throw new Exception($"未引用节点统计不符: files={ar4.OrphanFiles}, slots={ar4.UnusedSlots}");
+                        }
+                        Console.WriteLine("含未引用节点与预留空槽的包（修复残留）解析与复验通过");
                         Console.WriteLine("PASS: 原生 C# 解包 / 压制 / 去重 / 复验全流程");
                         return 0;
                     }

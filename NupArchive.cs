@@ -113,6 +113,10 @@ namespace NupEditor
         public List<ArchivePkg> Packages { get; } = new List<ArchivePkg>();
         public List<ArchiveFile> Files { get; } = new List<ArchiveFile>();
         public long UncompressedTotal { get; private set; }
+        // 修复/替换 pkg 后 TOC 中可能残留不再从任何 root 可达的节点，SeedSwap 允许这种冗余。
+        public int OrphanDirs { get; private set; }
+        public int OrphanFiles { get; private set; }
+        public int UnusedSlots { get; private set; }
 
         private NupArchive(string path)
         {
@@ -342,7 +346,11 @@ namespace NupEditor
                 if (pkg.Exefs != None) Require(dirPaths.TryGetValue((int)pkg.Exefs, out string e) && e == "exefs", "pkg exefs 目录不符");
                 if (pkg.Romfs != None) Require(dirPaths.TryGetValue((int)pkg.Romfs, out string r) && r == "romfs", "pkg romfs 目录不符");
             }
-            Require(usedNodes.Count == dirCount + fileCount && usedSlots.Count == slots, "存在未引用的目录/文件节点");
+            // SeedSwap 只从各 pkg 的 root 遍历目录树，不要求 TOC 中所有 dir/file 节点都被引用，
+            // 也不要求 children 数组末尾没有预留空槽；修复/替换 pkg 后留下的旧节点属正常冗余。
+            OrphanDirs = (int)dirCount - usedNodes.Count(n => n < dirCount);
+            OrphanFiles = (int)fileCount - usedNodes.Count(n => n >= dirCount);
+            UnusedSlots = slots - usedSlots.Count;
         }
 
         private void ValidatePackages()
