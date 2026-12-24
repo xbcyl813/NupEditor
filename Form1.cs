@@ -28,7 +28,7 @@ public partial class Form1 : Form
     }
 
     private TextBox txtNup = null, txtName = null, txtPublisher = null, txtVersion = null, txtIcon = null, txtOutput = null;
-    private TextBox txtLog = null;
+    private RichTextBox txtLog = null;
     private TextBox txtTitleId = null, txtPkgVersion = null, txtKind = null, txtFlags = null;
     private PictureBox picIcon = null;
     private Label lblStatus = null, lblOutputHint = null;
@@ -74,7 +74,8 @@ public partial class Form1 : Form
     private CancellationTokenSource packCts = null;
 
     // 解包页控件
-    private TextBox txtArcNup = null, txtArcOutDir = null, txtArcLog = null;
+    private TextBox txtArcNup = null, txtArcOutDir = null;
+    private RichTextBox txtArcLog = null;
     private string arcAutoOutDir = null;   // 最近一次由程序自动生成的解包输出目录
     private CheckedListBox lstArcPkgs = null;
     private CheckBox chkArcControl = null, chkArcNoExefs = null, chkArcNoRomfs = null;
@@ -84,7 +85,8 @@ public partial class Form1 : Form
     private CancellationTokenSource arcCts = null;
 
     // 完整性诊断顶层页控件
-    private TextBox txtDiagNup = null, txtDiagReport = null;
+    private TextBox txtDiagNup = null;
+    private RichTextBox txtDiagReport = null;
     private Button btnDiagRun = null, btnDiagFix = null, btnDiagCancel = null;
     private ProgressBar diagProgress = null;
     private Label diagStatus = null;
@@ -123,8 +125,9 @@ public partial class Form1 : Form
         tabs.TabPages.Add(BuildArchiveTab());
         tabs.TabPages.Add(BuildDiagnosticsTab());
 
-        txtLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Vertical, WordWrap = true, Font = new Font("Consolas", 9),
+        txtLog = new RichTextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, DetectUrls = false,
+            Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         progress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         lblStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
@@ -424,8 +427,9 @@ public partial class Form1 : Form
         AddStack(stack, MakeLabel("提示：解包后切回「信息修改/压制nup」页，将「修改方式」切到「游戏文件夹」并打开解包目录，即可查看/修改游戏信息与图标，再设置输出路径并点「压制」。", true), 22);
 
         var logPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        txtArcLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Vertical, WordWrap = true, Font = new Font("Consolas", 9),
+        txtArcLog = new RichTextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, DetectUrls = false,
+            Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         arcProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         arcStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
@@ -1019,10 +1023,10 @@ public partial class Form1 : Form
 
         // 诊断报告区占满剩余高度（黑底只读）
         var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
-        txtDiagReport = new TextBox
+        txtDiagReport = new RichTextBox
         {
             Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Vertical, WordWrap = true,
+            ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, DetectUrls = false,
             Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220),
         };
@@ -1216,45 +1220,44 @@ public partial class Form1 : Form
         return b;
     }
 
-    // 黑底日志/报告框统一按显示宽度软折行：半角按 1 单位、全角按 2 单位，
-    // 优先在空格处断开；超长无空格路径/URL/hex 串则硬断，避免横向溢出。
-    private static string WrapLogText(string text, int maxUnits = 132)
+    // 黑底日志/报告框不插入硬换行，完全由 RichTextBox.WordWrap 按当前宽度自动折行；
+    // 用段落悬挂缩进让续行始终与 "[✗ FAIL] " / "[HH:mm:ss] " 后的正文左端对齐，
+    // 拖动窗口改变宽度时自动重排、缩进不变。
+    private static void AppendWrapped(RichTextBox box, string text)
     {
-        if (string.IsNullOrEmpty(text)) return text ?? "";
-        var sb = new System.Text.StringBuilder();
-        string[] lines = text.Replace("\r\n", "\n").Split('\n');
-        for (int li = 0; li < lines.Length; li++)
+        if (string.IsNullOrEmpty(text)) return;
+        int labelPx = TextRenderer.MeasureText("[✗ FAIL] ", box.Font).Width;
+        int timePx = TextRenderer.MeasureText("[00:00:00] ", box.Font).Width;
+        foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
         {
-            if (li > 0) sb.Append("\r\n");
-            string line = lines[li];
-            if (line.Length == 0) continue;
-            int start = 0, units = 0, lastSpace = -1;
-            for (int i = 0; i < line.Length; i++)
+            if (raw.Length == 0) continue;
+            string line = raw;
+            int indent = 0, hanging = 0;
+            if (line.StartsWith("  [") && line.IndexOf("] ", 3, StringComparison.Ordinal) >= 0)
             {
-                int w = line[i] < 0x80 ? 1 : 2;
-                if (units + w > maxUnits)
-                {
-                    int cut = lastSpace > start ? lastSpace : i;
-                    sb.Append(line, start, cut - start).Append("\r\n");
-                    start = cut == i ? i : cut + 1;
-                    units = 0;
-                    lastSpace = -1;
-                    for (int j = start; j <= i; j++) units += line[j] < 0x80 ? 1 : 2;
-                }
-                else
-                {
-                    units += w;
-                    if (line[i] == ' ' || line[i] == '\t') lastSpace = i;
-                }
+                // 诊断检查点 "  [✗ FAIL] 标题"：首行从 0 起，续行与标签后正文像素对齐
+                line = line.Substring(2);
+                indent = labelPx; hanging = -labelPx;
             }
-            sb.Append(line, start, line.Length - start);
+            else if (line.StartsWith("           "))
+            {
+                // 明细行：与 "[✗ FAIL] " 后正文像素对齐（去掉前导空格，避免双重缩进）
+                line = line.TrimStart(' ');
+                indent = labelPx;
+            }
+            else if (line.Length >= 11 && line[0] == '[')
+            {
+                int close = line.IndexOf("] ", StringComparison.Ordinal);
+                if (close >= 0 && close <= 10) { indent = timePx; hanging = -timePx; }
+            }
+            int pos = box.TextLength;
+            box.AppendText(line + "\r\n");
+            box.SelectionStart = pos;
+            box.SelectionLength = line.Length;
+            box.SelectionIndent = indent;
+            box.SelectionHangingIndent = hanging;
+            box.SelectionLength = 0;
         }
-        return sb.ToString();
-    }
-
-    private static void AppendWrapped(TextBox box, string text)
-    {
-        box.AppendText(WrapLogText(text));
     }
 
     private void Log(string msg)

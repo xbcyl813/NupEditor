@@ -396,7 +396,7 @@ namespace NupEditor
                 lines.Add($"  [{prefix}] {it.Title}");
                 if (!string.IsNullOrEmpty(it.Detail))
                     foreach (var dl in it.Detail.Split('\n'))
-                        lines.Add("          " + dl);
+                        lines.Add("            " + dl); // 与 "  [✓ PASS] " 后的正文左端对齐（12 半角列）
             }
             r.Lines = lines;
         }

@@ -299,24 +299,34 @@ class Program
                         ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
                         throw new Exception("完整性诊断顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
-                    if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
+                    if (!((System.Windows.Forms.RichTextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
                     foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport" })
                     {
-                        var lb = (System.Windows.Forms.TextBox)F(logName);
-                        if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.ScrollBars.Vertical)
+                        var lb = (System.Windows.Forms.RichTextBox)F(logName);
+                        if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.RichTextBoxScrollBars.Vertical)
                             throw new Exception(logName + " 应开启自动换行且仅保留垂直滚动条");
                     }
-                    var wrapMi = typeof(Form1).GetMethod("WrapLogText",
+                    // 自动折行 + 悬挂缩进：不插入固定宽度的硬换行，窗口缩放时重排不错乱
+                    var appendMi = typeof(Form1).GetMethod("AppendWrapped",
                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-                    string longLine = "文件: " + new string('A', 200) + " 中文" + new string('中', 100);
-                    string wrapped = (string)wrapMi.Invoke(null, new object[] { longLine, 132 });
-                    foreach (string wl in wrapped.Split(new[] { "\r\n" }, StringSplitOptions.None))
-                    {
-                        int u = 0;
-                        foreach (char ch in wl) u += ch < 0x80 ? 1 : 2;
-                        if (u > 132) throw new Exception("日志软折行后单行仍超宽: " + u);
-                    }
+                    var report = (System.Windows.Forms.RichTextBox)F("txtDiagReport");
+                    string longDetail = "HOME 可能显示空白或回退异常；请切到「信息修改/压制nup」→「语言 / 掩码」子页修正：若首页尚未打开此 NUP，先在「基础信息」页打开同一个文件，再补齐上述语言的名称或取消勾选对应支持语言位，最后另存为新文件（诊断页只读，不会自动改写）";
+                    appendMi.Invoke(null, new object[] { report, "  [✗ FAIL] 已声明支持但名称为空: ja、fr、de\r\n" + new string(' ', 12) + longDetail + "\r\n" });
+                    int logicalLines = report.Text.Replace("\r\n", "\n").Replace("\r", "\n")
+                        .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                    if (logicalLines != 2)
+                        throw new Exception("日志/报告不应插入固定宽度的硬换行，实际段落数 " + logicalLines +
+                            "，文本: " + report.Text.Replace("\r", "<CR>").Replace("\n", "<LF>"));
+                    report.SelectionStart = 0;
+                    report.SelectionLength = 1;
+                    int labelPx = report.SelectionIndent, hangingPx = report.SelectionHangingIndent;
+                    report.SelectionStart = report.GetFirstCharIndexFromLine(1);
+                    report.SelectionLength = 1;
+                    int detailPx = report.SelectionIndent;
+                    if (labelPx <= 0 || hangingPx != -labelPx || detailPx != labelPx)
+                        throw new Exception($"悬挂缩进未让明细/续行与 [✗ FAIL] 后正文对齐: label={labelPx}, hanging={hangingPx}, detail={detailPx}");
+                    report.Clear();
                     Check("rbModeNup", true);
                     Check("rowNupSource", true);
                     Check("rowFolderSource", false);
@@ -486,7 +496,7 @@ class Program
                         if (((System.Windows.Forms.TextBox)F("txtArcNup")).Text != tmp) throw new Exception("解包页未同步路径");
                         var outBox = (System.Windows.Forms.TextBox)F("txtArcOutDir");
                         if (outBox.Text != expectedOut) throw new Exception("解包输出目录未自动更新: " + outBox.Text);
-                        var arcLog = ((System.Windows.Forms.TextBox)F("txtArcLog")).Text;
+                        var arcLog = ((System.Windows.Forms.RichTextBox)F("txtArcLog")).Text;
                         if (!arcLog.Contains("只读解析 NUP 结构"))
                             throw new Exception("解包页未自动触发读取结构: " + arcLog);
                         typeof(Form1).GetField("arcAutoOutDir", flags).SetValue(f, null);
@@ -902,6 +912,8 @@ class Program
                             !rep.Items.Any(x => x.Title.Contains("meta TLV 0001") && x.Level == DiagLevel.Ok) ||
                             !rep.Items.Any(x => x.Title.Contains("16 槽名称与支持语言位完全一致") && x.Level == DiagLevel.Ok))
                             throw new Exception("健康包关键诊断项缺失或未通过");
+                    int detailLines = rep.Lines.Count(l => l.StartsWith("            ") && !l.StartsWith("  ["));
+                    if (detailLines < 3) throw new Exception("报告明细行应与 [✗ FAIL] 后正文对齐（12 半角列缩进）");
                         Console.WriteLine($"PASS: 健康包诊断 0 FAIL / {rep.WarnCount} WARN，摘要抽查 {shaPass} 条，NPDM 双校验 + 0001 一致 + 语言掩码一致");
 
                         // 场景 2：语言掩码盲开 0xFFFF + startup=0 + NPDM 自相矛盾（ACI0 越出 ACID 范围）
