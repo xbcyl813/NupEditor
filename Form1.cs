@@ -124,7 +124,7 @@ public partial class Form1 : Form
         tabs.TabPages.Add(BuildDiagnosticsTab());
 
         txtLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9),
+            ScrollBars = ScrollBars.Vertical, WordWrap = true, Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         progress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         lblStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
@@ -425,7 +425,7 @@ public partial class Form1 : Form
 
         var logPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         txtArcLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Vertical, Font = new Font("Consolas", 9),
+            ScrollBars = ScrollBars.Vertical, WordWrap = true, Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         arcProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         arcStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
@@ -450,9 +450,8 @@ public partial class Form1 : Form
 
     private void LogArc(string msg)
     {
-        string line = $"[{DateTime.Now:HH:mm:ss}] {msg}\r\n";
         if (txtArcLog.InvokeRequired) { BeginInvoke(new Action(() => LogArc(msg))); return; }
-        txtArcLog.AppendText(line);
+        AppendWrapped(txtArcLog, $"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
         arcStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
         LogOnly(msg);
     }
@@ -1023,7 +1022,7 @@ public partial class Form1 : Form
         txtDiagReport = new TextBox
         {
             Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = ScrollBars.Both, WordWrap = false,
+            ScrollBars = ScrollBars.Vertical, WordWrap = true,
             Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220),
         };
@@ -1055,7 +1054,7 @@ public partial class Form1 : Form
     private void AppendDiag(string line)
     {
         if (txtDiagReport.InvokeRequired) { BeginInvoke(new Action<string>(AppendDiag), line); return; }
-        txtDiagReport.AppendText(line + "\r\n");
+        AppendWrapped(txtDiagReport, line + "\r\n");
         txtDiagReport.SelectionStart = txtDiagReport.Text.Length;
         txtDiagReport.ScrollToCaret();
     }
@@ -1091,7 +1090,7 @@ public partial class Form1 : Form
                 {
                     lastDiagReport = report;
                     txtDiagReport.Clear();
-                    foreach (var line in report.Lines) txtDiagReport.AppendText(line + "\r\n");
+                    foreach (var line in report.Lines) AppendWrapped(txtDiagReport, line + "\r\n");
                     txtDiagReport.SelectionStart = 0;
                     diagStatus.Text = $"诊断完成：{report.FailCount} 项 FAIL / {report.WarnCount} 项 WARN" +
                         (report.CanFixS2eUnder ? "（可修复 S2E under 命名空间）" : "");
@@ -1217,10 +1216,51 @@ public partial class Form1 : Form
         return b;
     }
 
+    // 黑底日志/报告框统一按显示宽度软折行：半角按 1 单位、全角按 2 单位，
+    // 优先在空格处断开；超长无空格路径/URL/hex 串则硬断，避免横向溢出。
+    private static string WrapLogText(string text, int maxUnits = 132)
+    {
+        if (string.IsNullOrEmpty(text)) return text ?? "";
+        var sb = new System.Text.StringBuilder();
+        string[] lines = text.Replace("\r\n", "\n").Split('\n');
+        for (int li = 0; li < lines.Length; li++)
+        {
+            if (li > 0) sb.Append("\r\n");
+            string line = lines[li];
+            if (line.Length == 0) continue;
+            int start = 0, units = 0, lastSpace = -1;
+            for (int i = 0; i < line.Length; i++)
+            {
+                int w = line[i] < 0x80 ? 1 : 2;
+                if (units + w > maxUnits)
+                {
+                    int cut = lastSpace > start ? lastSpace : i;
+                    sb.Append(line, start, cut - start).Append("\r\n");
+                    start = cut == i ? i : cut + 1;
+                    units = 0;
+                    lastSpace = -1;
+                    for (int j = start; j <= i; j++) units += line[j] < 0x80 ? 1 : 2;
+                }
+                else
+                {
+                    units += w;
+                    if (line[i] == ' ' || line[i] == '\t') lastSpace = i;
+                }
+            }
+            sb.Append(line, start, line.Length - start);
+        }
+        return sb.ToString();
+    }
+
+    private static void AppendWrapped(TextBox box, string text)
+    {
+        box.AppendText(WrapLogText(text));
+    }
+
     private void Log(string msg)
     {
         if (txtLog.InvokeRequired) { BeginInvoke(new Action<string>(Log), msg); return; }
-        txtLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
+        AppendWrapped(txtLog, $"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
         lblStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
     }
 
@@ -1228,7 +1268,7 @@ public partial class Form1 : Form
     private void LogOnly(string msg)
     {
         if (txtLog.InvokeRequired) { BeginInvoke(new Action<string>(LogOnly), msg); return; }
-        txtLog.AppendText($"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
+        AppendWrapped(txtLog, $"[{DateTime.Now:HH:mm:ss}] {msg}\r\n");
     }
 
     private string SuggestOutputName()

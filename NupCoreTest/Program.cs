@@ -301,6 +301,22 @@ class Program
                         throw new Exception("完整性诊断顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
                     if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
+                    foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport" })
+                    {
+                        var lb = (System.Windows.Forms.TextBox)F(logName);
+                        if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.ScrollBars.Vertical)
+                            throw new Exception(logName + " 应开启自动换行且仅保留垂直滚动条");
+                    }
+                    var wrapMi = typeof(Form1).GetMethod("WrapLogText",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    string longLine = "文件: " + new string('A', 200) + " 中文" + new string('中', 100);
+                    string wrapped = (string)wrapMi.Invoke(null, new object[] { longLine, 132 });
+                    foreach (string wl in wrapped.Split(new[] { "\r\n" }, StringSplitOptions.None))
+                    {
+                        int u = 0;
+                        foreach (char ch in wl) u += ch < 0x80 ? 1 : 2;
+                        if (u > 132) throw new Exception("日志软折行后单行仍超宽: " + u);
+                    }
                     Check("rbModeNup", true);
                     Check("rowNupSource", true);
                     Check("rowFolderSource", false);
