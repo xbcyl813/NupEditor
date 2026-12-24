@@ -299,32 +299,30 @@ class Program
                         ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
                         throw new Exception("完整性诊断顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
-                    if (!((System.Windows.Forms.RichTextBox)F("txtDiagReport")).ReadOnly)
+                    if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
                     foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport" })
                     {
-                        var lb = (System.Windows.Forms.RichTextBox)F(logName);
-                        if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.RichTextBoxScrollBars.Vertical)
+                        var lb = (System.Windows.Forms.TextBox)F(logName);
+                        if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.ScrollBars.Vertical)
                             throw new Exception(logName + " 应开启自动换行且仅保留垂直滚动条");
                     }
-                    // 自动折行 + 统一不缩进：不插入固定宽度的硬换行，窗口缩放时重排不错乱
+                    // 自动折行 + 统一不缩进 + 无选区蓝条：不插入固定宽度的硬换行，窗口缩放时重排不错乱
                     var appendMi = typeof(Form1).GetMethod("AppendWrapped",
                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-                    var report = (System.Windows.Forms.RichTextBox)F("txtDiagReport");
+                    var report = (System.Windows.Forms.TextBox)F("txtDiagReport");
                     string longDetail = "HOME 可能显示空白或回退异常；请切到「信息修改/压制nup」→「语言 / 掩码」子页修正：若首页尚未打开此 NUP，先在「基础信息」页打开同一个文件，再补齐上述语言的名称或取消勾选对应支持语言位，最后另存为新文件（诊断页只读，不会自动改写）";
                     appendMi.Invoke(null, new object[] { report, "  [✗ FAIL] 已声明支持但名称为空: ja、fr、de\r\n" + new string(' ', 12) + longDetail + "\r\n" });
-                    int logicalLines = report.Text.Replace("\r\n", "\n").Replace("\r", "\n")
-                        .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
-                    if (logicalLines != 2)
-                        throw new Exception("日志/报告不应插入固定宽度的硬换行，实际段落数 " + logicalLines +
+                    string[] logical = report.Text.Replace("\r\n", "\n").Replace("\r", "\n")
+                        .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (logical.Length != 2)
+                        throw new Exception("日志/报告不应插入固定宽度的硬换行，实际段落数 " + logical.Length +
                             "，文本: " + report.Text.Replace("\r", "<CR>").Replace("\n", "<LF>"));
-                    for (int li = 0; li < logicalLines; li++)
-                    {
-                        report.SelectionStart = report.GetFirstCharIndexFromLine(li);
-                        report.SelectionLength = 1;
-                        if (report.SelectionIndent != 0 || report.SelectionHangingIndent != 0)
-                            throw new Exception($"日志/报告应统一左端对齐、不缩进: 第 {li} 段 indent={report.SelectionIndent}, hanging={report.SelectionHangingIndent}");
-                    }
+                    foreach (var l in logical)
+                        if (l.Length != l.TrimStart(' ').Length)
+                            throw new Exception("日志/报告应统一左端对齐、不缩进: " + l);
+                    if (report.SelectionLength != 0 || report.SelectionStart != report.TextLength)
+                        throw new Exception("追加日志后不应选中文本（避免选区蓝条晃动），光标应停在末尾");
                     report.Clear();
                     Check("rbModeNup", true);
                     Check("rowNupSource", true);
@@ -495,7 +493,7 @@ class Program
                         if (((System.Windows.Forms.TextBox)F("txtArcNup")).Text != tmp) throw new Exception("解包页未同步路径");
                         var outBox = (System.Windows.Forms.TextBox)F("txtArcOutDir");
                         if (outBox.Text != expectedOut) throw new Exception("解包输出目录未自动更新: " + outBox.Text);
-                        var arcLog = ((System.Windows.Forms.RichTextBox)F("txtArcLog")).Text;
+                        var arcLog = ((System.Windows.Forms.TextBox)F("txtArcLog")).Text;
                         if (!arcLog.Contains("只读解析 NUP 结构"))
                             throw new Exception("解包页未自动触发读取结构: " + arcLog);
                         typeof(Form1).GetField("arcAutoOutDir", flags).SetValue(f, null);

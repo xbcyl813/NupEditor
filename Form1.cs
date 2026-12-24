@@ -28,7 +28,7 @@ public partial class Form1 : Form
     }
 
     private TextBox txtNup = null, txtName = null, txtPublisher = null, txtVersion = null, txtIcon = null, txtOutput = null;
-    private RichTextBox txtLog = null;
+    private TextBox txtLog = null;
     private TextBox txtTitleId = null, txtPkgVersion = null, txtKind = null, txtFlags = null;
     private PictureBox picIcon = null;
     private Label lblStatus = null, lblOutputHint = null;
@@ -75,7 +75,7 @@ public partial class Form1 : Form
 
     // 解包页控件
     private TextBox txtArcNup = null, txtArcOutDir = null;
-    private RichTextBox txtArcLog = null;
+    private TextBox txtArcLog = null;
     private string arcAutoOutDir = null;   // 最近一次由程序自动生成的解包输出目录
     private CheckedListBox lstArcPkgs = null;
     private CheckBox chkArcControl = null, chkArcNoExefs = null, chkArcNoRomfs = null;
@@ -86,7 +86,7 @@ public partial class Form1 : Form
 
     // 完整性诊断顶层页控件
     private TextBox txtDiagNup = null;
-    private RichTextBox txtDiagReport = null;
+    private TextBox txtDiagReport = null;
     private Button btnDiagRun = null, btnDiagFix = null, btnDiagCancel = null;
     private ProgressBar diagProgress = null;
     private Label diagStatus = null;
@@ -125,8 +125,8 @@ public partial class Form1 : Form
         tabs.TabPages.Add(BuildArchiveTab());
         tabs.TabPages.Add(BuildDiagnosticsTab());
 
-        txtLog = new RichTextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, DetectUrls = false,
+        txtLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = System.Windows.Forms.ScrollBars.Vertical, WordWrap = true,
             Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         progress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
@@ -427,8 +427,8 @@ public partial class Form1 : Form
         AddStack(stack, MakeLabel("提示：解包后切回「信息修改/压制nup」页，将「修改方式」切到「游戏文件夹」并打开解包目录，即可查看/修改游戏信息与图标，再设置输出路径并点「压制」。", true), 22);
 
         var logPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        txtArcLog = new RichTextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, DetectUrls = false,
+        txtArcLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = System.Windows.Forms.ScrollBars.Vertical, WordWrap = true,
             Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         arcProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
@@ -1023,10 +1023,10 @@ public partial class Form1 : Form
 
         // 诊断报告区占满剩余高度（黑底只读）
         var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
-        txtDiagReport = new RichTextBox
+        txtDiagReport = new TextBox
         {
             Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = RichTextBoxScrollBars.Vertical, WordWrap = true, DetectUrls = false,
+            ScrollBars = System.Windows.Forms.ScrollBars.Vertical, WordWrap = true,
             Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220),
         };
@@ -1094,7 +1094,7 @@ public partial class Form1 : Form
                 {
                     lastDiagReport = report;
                     txtDiagReport.Clear();
-                    foreach (var line in report.Lines) AppendWrapped(txtDiagReport, line + "\r\n");
+                    AppendWrapped(txtDiagReport, string.Join("\r\n", report.Lines) + "\r\n");
                     // 完成后光标停在报告末尾并滚动到结论段，避免用户还要手动滚到底部查看结果
                     txtDiagReport.SelectionStart = txtDiagReport.TextLength;
                     txtDiagReport.ScrollToCaret();
@@ -1222,25 +1222,21 @@ public partial class Form1 : Form
         return b;
     }
 
-    // 黑底日志/报告框不插入硬换行，完全由 RichTextBox.WordWrap 按当前宽度自动折行；
-    // 实测 WinForms RichTextBox 的 SelectionHangingIndent 虽能读回数值，但 RichEdit 渲染不产生
-    // 悬挂效果（首行与续行会一起按 SelectionIndent 缩进），故改为所有行统一左端对齐、不缩进：
-    // 章节标题、[✗ FAIL] / [HH:mm:ss] 标签、明细及任意折行内容都贴左端，拖动窗口缩放时自动重排。
-    private static void AppendWrapped(RichTextBox box, string text)
+    // 黑底日志/报告框用普通 TextBox + WordWrap 自动折行，不插入固定宽度的硬换行；
+    // 所有行统一左端对齐、不缩进，窗口任意缩放均自动重排。
+    // 整块文本一次 AppendText 完成，不做逐行选区/段落属性设置，避免 RichTextBox 的
+    // 选区蓝条晃动与额外重绘开销，刷新流畅度与普通文本框一致。
+    private static void AppendWrapped(TextBox box, string text)
     {
         if (string.IsNullOrEmpty(text)) return;
+        var sb = new System.Text.StringBuilder(text.Length);
         foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
         {
             string line = raw.TrimStart(' ');
             if (line.Length == 0) continue;
-            int pos = box.TextLength;
-            box.AppendText(line + "\r\n");
-            box.SelectionStart = pos;
-            box.SelectionLength = line.Length;
-            box.SelectionIndent = 0;
-            box.SelectionHangingIndent = 0;
-            box.SelectionLength = 0;
+            sb.Append(line).Append("\r\n");
         }
+        if (sb.Length > 0) box.AppendText(sb.ToString());
     }
 
     private void Log(string msg)
