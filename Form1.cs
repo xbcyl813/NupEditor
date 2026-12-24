@@ -1095,7 +1095,9 @@ public partial class Form1 : Form
                     lastDiagReport = report;
                     txtDiagReport.Clear();
                     foreach (var line in report.Lines) AppendWrapped(txtDiagReport, line + "\r\n");
-                    txtDiagReport.SelectionStart = 0;
+                    // 完成后光标停在报告末尾并滚动到结论段，避免用户还要手动滚到底部查看结果
+                    txtDiagReport.SelectionStart = txtDiagReport.TextLength;
+                    txtDiagReport.ScrollToCaret();
                     diagStatus.Text = $"诊断完成：{report.FailCount} 项 FAIL / {report.WarnCount} 项 WARN" +
                         (report.CanFixS2eUnder ? "（可修复 S2E under 命名空间）" : "");
                     SetDiagProgress(100);
