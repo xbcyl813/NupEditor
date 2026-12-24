@@ -920,6 +920,10 @@ class Program
                             !rep2.Items.Any(x => x.Title.Contains("内核 ACID 签名范围校验") && x.Level == DiagLevel.Fail) ||
                             !rep2.Items.Any(x => x.Title.Contains("恢复原始/干净的 NPDM")))
                             throw new Exception("语言掩码 / NPDM 故障未被正确诊断:\n" + string.Join("\n", rep2.Lines));
+                        var conclusion = rep2.Items.LastOrDefault(x => x.Section == "结论");
+                        if (conclusion == null || !(conclusion.Detail ?? "").Contains("按上方各检查点") ||
+                            (conclusion.Detail ?? "").Contains("若是语言掩码") || (conclusion.Detail ?? "").Contains("若是 NPDM"))
+                            throw new Exception("结论应只提示按检查点处置，不应重复列举故障类型与办法:\n" + string.Join("\n", rep2.Lines));
                         // 决策树另一分支：NPDM 自洽但容器 title_id 体系错位 → 应改容器，不碰 NPDM
                         byte[] selfNpdm = MakeNpdm(0x0100E95004038001UL, 0x0100000000000000UL, 0x0100E9500403FFFFUL);
                         Write("base/exefs/main.npdm", selfNpdm);

@@ -130,7 +130,8 @@ namespace NupEditor
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                Add(r, DiagLevel.Fail, "容器", "结构校验未通过", ex.Message);
+                Add(r, DiagLevel.Fail, "容器", "结构校验未通过",
+                    ex.Message + "\n容器结构损坏或头部/TOC 不一致；建议「解包 → 压制」重建容器，或按该异常核对 TOC 结构");
                 try { st = NupCore.Analyze(info, r.Path); resolved = NupCore.Resolve(st); }
                 catch { /* 结构损坏到无法解析 meta 时，仅输出容器错误 */ }
                 pct?.Report(100);
@@ -157,10 +158,8 @@ namespace NupEditor
             else if (r.CanFixS2eUnder && r.FailCount == 1)
                 Add(r, DiagLevel.Info, "结论", "仅发现 S2E under 命名空间错误，可点「修复 S2E under 命名空间」输出新文件（原件不动）");
             else
-                Add(r, DiagLevel.Warn, "结论", "存在无法由本工具自动修复的故障",
-                    "若是语言掩码 / 名称不一致，请切到「信息修改/压制nup」→「语言 / 掩码」子页手动修正后另存新文件；" +
-                    "若是 UUID mismatch / 文件摘要不符 / 目录树异常，建议「解包 → 压制重建」；" +
-                    "若是 NPDM 身份问题，请先按诊断提示判断该动容器还是恢复干净 NPDM");
+                Add(r, DiagLevel.Warn, "结论", "存在需要处理的异常项",
+                    "请按上方各检查点给出的处置建议逐项处理；诊断页为只读，不会自动改写文件");
 
             pct?.Report(100);
             BuildLines(r);
@@ -200,7 +199,8 @@ namespace NupEditor
             foreach (var w in wrong)
                 Add(r, DiagLevel.Fail, "S2E under",
                     $"pkg{w.Index} 命名空间错误: 0x{w.Pkg.TitleId:X16} → 应为 0x{s1:X16}",
-                    "S1 本体被错写成 04...X000，SeedSwap 找不到 under 层，只会安装约 1GB 升级补丁且无法运行（重打包也修不了）");
+                    "S1 本体被错写成 04...X000，SeedSwap 找不到 under 层，只会安装约 1GB 升级补丁且无法运行（重打包也修不了）\n" +
+                    "可点「修复 S2E under 命名空间」一键生成新文件（原件不动，payload 不变）");
             r.S2eUnderFixPkg = wrong[0].Index;
             r.S2eUnderExpectedId = s1;
             r.S2eUnderCurrentId = wrong[0].Pkg.TitleId;
@@ -231,7 +231,8 @@ namespace NupEditor
             }
             catch (Exception ex)
             {
-                Add(r, DiagLevel.Fail, "NPDM", "读取 exefs/main.npdm 失败", ex.Message);
+                Add(r, DiagLevel.Fail, "NPDM", "读取 exefs/main.npdm 失败",
+                    ex.Message + "\n请恢复原始/干净的 NPDM（exefs/main.npdm 与 meta TLV 0001 一起），不要只改明文 ACI0");
                 return;
             }
             bool shaOk = f.Sha != null && NupCore.Sha256(npdm).SequenceEqual(f.Sha);
@@ -242,14 +243,16 @@ namespace NupEditor
 
             if (npdm.Length < 0x80 || Ascii(npdm, 0, 4) != "META")
             {
-                Add(r, DiagLevel.Fail, "NPDM", "不是有效 NPDM（缺少 META 魔数）");
+                Add(r, DiagLevel.Fail, "NPDM", "不是有效 NPDM（缺少 META 魔数）",
+                    "请恢复原始/干净的 NPDM（exefs/main.npdm 与 meta TLV 0001 一起），不要只改明文 ACI0");
                 return;
             }
             int aci = (int)NupCore.U32(npdm, 0x70);
             int acid = (int)NupCore.U32(npdm, 0x78);
             if (aci + 0x40 > npdm.Length || Ascii(npdm, aci, 4) != "ACI0")
             {
-                Add(r, DiagLevel.Fail, "NPDM", "ACI0 块无效");
+                Add(r, DiagLevel.Fail, "NPDM", "ACI0 块无效",
+                    "请恢复原始/干净的 NPDM（exefs/main.npdm 与 meta TLV 0001 一起），不要只改明文 ACI0");
                 return;
             }
             ulong pid = NupCore.U64(npdm, aci + 0x10);
@@ -262,7 +265,7 @@ namespace NupEditor
             if (magicAt < 0)
             {
                 Add(r, DiagLevel.Fail, "NPDM", "ACID 魔数未找到（签名块损坏）",
-                    $"ACI0 ProgramId=0x{pid:X16}");
+                    $"ACI0 ProgramId=0x{pid:X16}\n签名块受 RSA 保护，请恢复原始/干净的 NPDM（exefs 与 TLV 0001 一起），不要只改明文 ACI0");
                 return;
             }
             ulong amin = NupCore.U64(npdm, magicAt + 0x10);
@@ -282,7 +285,7 @@ namespace NupEditor
             else
                 Add(r, tlv1.Payload.SequenceEqual(npdm) ? DiagLevel.Ok : DiagLevel.Fail, "NPDM",
                     $"meta TLV 0001 ({tlv1.Payload.Length} B) 与 exefs/main.npdm",
-                    tlv1.Payload.SequenceEqual(npdm) ? "逐字节一致" : "两份 NPDM 不一致，须同步");
+                    tlv1.Payload.SequenceEqual(npdm) ? "逐字节一致" : "两份 NPDM 不一致，须以原始干净 NPDM 同步两份（不要只改明文 ACI0）");
 
             if (!inRange)
                 Add(r, DiagLevel.Fail, "NPDM 处置建议", "先恢复原始/干净的 NPDM（exefs 文件与 TLV 0001 一起）",
@@ -290,6 +293,9 @@ namespace NupEditor
             else if (!seedOk)
                 Add(r, DiagLevel.Fail, "NPDM 处置建议", "NPDM 自洽，错的是容器 → 迁移整套容器 title_id 体系",
                     $"按 NPDM 的 namespace（0x{pid:X16}）同步改全部 pkg title_id、NACP 内所有自身 ID、UUID 与 TOC SHA；不要改 NPDM 明文 ACI0");
+            else if (tlv1 != null && !tlv1.Payload.SequenceEqual(npdm))
+                Add(r, DiagLevel.Fail, "NPDM 处置建议", "以原始干净的 NPDM 同步 exefs/main.npdm 与 meta TLV 0001",
+                    "两份 NPDM 必须逐字节一致；手上没有原始 NPDM 时不要盲目改明文 ACI0 或重算签名");
         }
 
         // §2 D / §3 / §7 #20：每个声明的语言位必须有 name[i]，中文位是 13(zh-TW)/14(zh-CN)
@@ -358,7 +364,8 @@ namespace NupEditor
                 catch (Exception ex)
                 {
                     ok = false;
-                    Add(r, DiagLevel.Fail, "摘要抽查", $"文件 #{idx} 解压失败", ex.Message);
+                    Add(r, DiagLevel.Fail, "摘要抽查", $"文件 #{idx} 解压失败",
+                        ex.Message + "\n建议「解包 → 压制」重建容器，并逐文件对比 payload 或重新获取干净来源");
                     bad++;
                     continue;
                 }
