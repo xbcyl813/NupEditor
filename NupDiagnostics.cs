@@ -280,7 +280,11 @@ namespace NupEditor
                 inRange ? "ACI0 在 RSA 签名的 ACID 范围内" : "ACI0 越出签名范围（NPDM 自相矛盾）");
 
             var tlv1 = basePkg.Tlvs.FirstOrDefault(t => t.Type == 0x0001);
-            if (tlv1 == null)
+            bool npdmAtZero = basePkg.Tlvs.Any(t => t.Type == 0x0000 && NupCore.IsNpdmPayload(t.Payload));
+            if (tlv1 == null && npdmAtZero)
+                Add(r, DiagLevel.Warn, "NPDM", "meta TLV 0000 误放 NPDM（非标准 0-based 布局）",
+                    "SeedSwap 见到 TLV 0000 的 \"META\" 头会把所有字段编号减一读取，HOME 名称会错位为版本号、图标丢失；在「信息修改/压制nup」打开并另存新文件，程序会自动规范化为 TLV 0001");
+            else if (tlv1 == null)
                 Add(r, DiagLevel.Warn, "NPDM", "meta TLV 0001 缺失", "部分 packer 不写 0001；若 HOME 报错需补齐与 exefs/main.npdm 一致的副本");
             else
                 Add(r, tlv1.Payload.SequenceEqual(npdm) ? DiagLevel.Ok : DiagLevel.Fail, "NPDM",

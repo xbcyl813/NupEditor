@@ -667,6 +667,16 @@ namespace NupEditor
             // donor NACP 取「有效来源」(newest → base)，而非目标 pkg 自身的 TLV 0002：
             // 这样 newest 没有 NACP 但 base 有时，年龄分级/存档配额/ID 不会丢。
             var tlvs = tp.Tlvs.Select(t => new Tlv(t.Type, (byte[])t.Payload.Clone())).ToList();
+            // 部分 kaidumpz 导出把 NPDM（"META" 头）放在 TLV 0000 而非标准的 TLV 0001。
+            // SeedSwap 1.13.0 的 field() 见到 TLV 0000 为 "META" 会启用 from_zero 偏移，
+            // 把所有字段编号减一读取：HOME 名称读 TLV 0004（版本号）、图标读 TLV 0002（NACP），
+            // 表现为「游戏名变成 1.2.1、无图标」。输出时统一规范化为 TLV 0001 即可对齐标准布局。
+            int zeroNpdm = tlvs.FindIndex(t => IsNpdmPayload(t.Payload));
+            if (zeroNpdm >= 0 && !tlvs.Any(t => t.Type == 0x0001))
+            {
+                tlvs[zeroNpdm] = new Tlv(0x0001, tlvs[zeroNpdm].Payload);
+                progress?.Report("检测到 NPDM 位于 TLV 0000（非标准 0-based 布局），输出时规范化为 TLV 0001…");
+            }
             byte[] donorNacp = resolved.Nacp;
             string donorInfo = resolved.NacpSource;
             string version = opt?.DisplayVersion;
@@ -921,6 +931,16 @@ namespace NupEditor
             if (IsValidJpeg(d) || (d[0] == 0x89 && d[1] == 0x50 && d[2] == 0x4E && d[3] == 0x47)) return false;
             for (int i = 0; i < d.Length; i++) if (d[i] != 0) return true;
             return false;
+        }
+
+        // Switch 2 的 main.npdm 以 "META" 开头，长度 >= 0x80，0x70 是 ACI0 偏移
+        public static bool IsNpdmPayload(byte[] d)
+        {
+            if (d == null || d.Length < 0x80 || d[0] != 'M' || d[1] != 'E' || d[2] != 'T' || d[3] != 'A')
+                return false;
+            int aci = (int)U32(d, 0x70);
+            return aci >= 0 && aci + 4 <= d.Length && d[aci] == 'A' && d[aci + 1] == 'C' &&
+                   d[aci + 2] == 'I' && d[aci + 3] == '0';
         }
 
         // NACP 标题表布局（对照 SeedSwap pkg.h / pkg.c / nupkg.c）：

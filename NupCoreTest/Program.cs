@@ -1295,7 +1295,7 @@ class Program
 
         // 构造 packed NACP（0x3215=1，raw deflate 32 槽标题表）的单 pkg 样本；
         // broken=true 模拟「压缩标志仍为 1，但标题区被明文覆盖」的损坏包。
-        static void BuildPackedNacpNup(string path, bool broken)
+        static void BuildPackedNacpNup(string path, bool broken, bool npdmAtZero = false)
         {
             string title = "Super Mario Bros. Wonder – Nintendo Switch 2 Edition + Meetup in Bellabel Park";
             byte[] titleBytes = System.Text.Encoding.UTF8.GetBytes(title);
@@ -1312,8 +1312,16 @@ class Program
 
             byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46,
                 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9 };
-            var meta = new byte[(8 + nacp.Length) + (8 + jpeg.Length) + (8 + titleBytes.Length) * 2];
+            byte[] fakeNpdm = new byte[0x100];
+            System.Text.Encoding.ASCII.GetBytes("META").CopyTo(fakeNpdm, 0);
+            BitConverter.GetBytes(0x80u).CopyTo(fakeNpdm, 0x70);
+            BitConverter.GetBytes(0x40u).CopyTo(fakeNpdm, 0x74);
+            System.Text.Encoding.ASCII.GetBytes("ACI0").CopyTo(fakeNpdm, 0x80);
+
+            var meta = new byte[(npdmAtZero ? 8 + fakeNpdm.Length : 0) +
+                                (8 + nacp.Length) + (8 + jpeg.Length) + (8 + titleBytes.Length) * 2];
             int mo = 0;
+            if (npdmAtZero) Tlv(meta, 0x0000, fakeNpdm, ref mo);
             Tlv(meta, 0x0002, nacp, ref mo);
             Tlv(meta, 0x0003, jpeg, ref mo);
             Tlv(meta, 0x0004, titleBytes, ref mo);
@@ -1359,6 +1367,40 @@ class Program
             fs.Write(new byte[metaOff - tocOff - (ulong)toc.Length]);
             fs.Write(meta);
         }
+
+            if (args.Length >= 1 && args[0] == "test-zero-npdm")
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "nup_zero_npdm_test.nup");
+                string dst = Path.Combine(Path.GetTempPath(), "nup_zero_npdm_test_edited.nup");
+                if (File.Exists(dst)) File.Delete(dst);
+                BuildPackedNacpNup(tmp, false, true);
+                byte[] srcSha = SHA256.HashData(File.ReadAllBytes(tmp));
+                var srcTlvs = NupCore.ReadTlvs(tmp, NupCore.Inspect(tmp).Pkgs[0]);
+                if (srcTlvs[0].Type != 0x0000 || !NupCore.IsNpdmPayload(srcTlvs[0].Payload))
+                    throw new Exception("样本 TLV0000 应为 NPDM");
+
+                var opt = new NupCore.WriteOptions { NewName = "超级马力欧兄弟 惊奇" };
+                NupCore.WriteNewFile(tmp, dst, 0, opt, null);
+                var dstTlvs = NupCore.ReadTlvs(dst, NupCore.Inspect(dst).Pkgs[0]);
+                if (dstTlvs.Any(t => t.Type == 0x0000))
+                    throw new Exception("输出不应保留 TLV0000 的 NPDM");
+                var npdm = dstTlvs.FirstOrDefault(t => t.Type == 0x0001);
+                if (npdm == null || !NupCore.IsNpdmPayload(npdm.Payload))
+                    throw new Exception("输出应将 NPDM 规范化到 TLV0001");
+                string v = NupCore.CStr(dstTlvs.First(t => t.Type == 0x0004).Payload, 0, 16).Trim();
+                if (v != "1.2.1") throw new Exception("TLV0004 版本应为 1.2.1，实际 " + v);
+                string nameOut = NupCore.CStr(dstTlvs.First(t => t.Type == 0x0005).Payload, 0, 64).Trim();
+                if (nameOut != "超级马力欧兄弟 惊奇") throw new Exception("TLV0005 名称错误: " + nameOut);
+                if (!NupCore.IsValidJpeg(dstTlvs.First(t => t.Type == 0x0003).Payload))
+                    throw new Exception("TLV0003 图标丢失");
+                var nacp = dstTlvs.First(t => t.Type == 0x0002).Payload;
+                if (NupCore.CStr(nacp, 0x3060, 0x10).Trim() != "1.2.1")
+                    throw new Exception("NACP 版本号丢失");
+                if (!SHA256.HashData(File.ReadAllBytes(tmp)).SequenceEqual(srcSha))
+                    throw new Exception("源文件被改动");
+                Console.WriteLine("PASS: TLV0000 误放 NPDM 自动规范化为 TLV0001，SeedSwap 读取不再错位");
+                return 0;
+            }
 
             if (args.Length >= 1 && args[0] == "test-packed-nacp")
             {
