@@ -29,6 +29,10 @@ dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:
 
 单文件版产物为 `publish-single\NupEditor.exe`（v1.03 为 790,755 B / 约 773 KB，SHA256 `b4ab14eec098e0a721f5cd68a0f149c5be9b433f3e1f418c7af79a43ddcf5dfb`；需已安装 .NET 8 Desktop Runtime x64）。
 
+### GitHub Release 自动构建
+
+`.github/workflows/release.yml` 仅在 **发布 Release**（`release: published`）时由 GitHub Actions（Windows）触发：检出该 Release 对应 tag 的源码 → 运行离线核心回归测试 → 按上述参数编译单文件版 → 将 `NupEditor.exe` 作为附件上传到该 Release，并在构建摘要中输出 SHA256。普通 `push` / `pull request` / 草稿保存均不会触发编译；附件运行仍需 .NET 8 Desktop Runtime x64。
+
 ## 测试
 
 ```bash

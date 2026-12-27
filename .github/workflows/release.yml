@@ -1,0 +1,70 @@
+name: Build Release
+
+# Only run when a GitHub Release is published (drafts and normal pushes/PRs are ignored).
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build Windows single-file exe
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Run offline core regression tests
+        shell: pwsh
+        run: |
+          dotnet build NupCoreTest/NupCoreTest.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'NupCoreTest build failed' }
+          $tests = @(
+            'test-validate',
+            'test-titleid-derive',
+            'test-gb-title',
+            'test-icon-save',
+            'test-archive',
+            'test-diagnostics',
+            'test-s2e-archive',
+            'test-write',
+            'test-publisher',
+            'test-zero-npdm',
+            'test-packed-nacp',
+            'test-long-version'
+          )
+          foreach ($t in $tests) {
+            Write-Host "==> $t"
+            dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- $t
+            if ($LASTEXITCODE -ne 0) { throw "Regression failed: $t" }
+          }
+
+      - name: Publish single-file exe
+        shell: pwsh
+        run: |
+          dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
+          if (-not (Test-Path 'publish-single/NupEditor.exe')) { throw 'publish-single/NupEditor.exe not found' }
+
+      - name: Attach exe to release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          $exe = 'publish-single/NupEditor.exe'
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item $exe).Length
+          "### NupEditor release build`n- Tag: $env:RELEASE_TAG`n- Asset: NupEditor.exe ($size bytes)`n- SHA256: ``$hash```n- Requires: .NET 8 Desktop Runtime x64" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          gh release upload $env:RELEASE_TAG $exe --clobber
+          if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
