@@ -1,9 +1,11 @@
 name: Build Release
 
-# Only run when a GitHub Release is published (drafts and normal pushes/PRs are ignored).
+# Triggered automatically when a Release is published, or manually from the Actions tab.
+# Drafts, normal pushes and pull requests do not trigger this workflow.
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -14,10 +16,10 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout release tag
+      - name: Checkout release tag or selected ref
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref }}
 
       - name: Setup .NET 8
         uses: actions/setup-dotnet@v4
@@ -56,22 +58,37 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
           if (-not (Test-Path 'publish-single/NupEditor.exe')) { throw 'publish-single/NupEditor.exe not found' }
 
-      - name: Attach exe to release
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NupEditor-win-x64
+          path: publish-single/NupEditor.exe
+          if-no-files-found: error
+
+      - name: Write build summary
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          BUILD_REF: ${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}
         run: |
           $exe = 'publish-single/NupEditor.exe'
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $size = (Get-Item $exe).Length
           $summary = @(
-            '### NupEditor release build'
-            "- Tag: $env:RELEASE_TAG"
+            '### NupEditor build'
+            "- Trigger: $env:GITHUB_EVENT_NAME"
+            "- Ref: $env:BUILD_REF"
             "- Asset: NupEditor.exe ($size bytes)"
             "- SHA256: $hash"
             '- Requires: .NET 8 Desktop Runtime x64'
           ) -join "`n"
           $summary | Add-Content -Path $env:GITHUB_STEP_SUMMARY
-          gh release upload $env:RELEASE_TAG $exe --clobber
+
+      - name: Attach exe to release
+        if: github.event_name == 'release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload $env:RELEASE_TAG publish-single/NupEditor.exe --clobber
           if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }

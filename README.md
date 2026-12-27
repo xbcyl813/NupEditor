@@ -31,7 +31,7 @@ dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:
 
 ### GitHub Release 自动构建
 
-`.github/workflows/release.yml` 仅在 **发布 Release**（`release: published`）时由 GitHub Actions（Windows）触发：检出该 Release 对应 tag 的源码 → 运行离线核心回归测试 → 按上述参数编译单文件版 → 将 `NupEditor.exe` 作为附件上传到该 Release，并在构建摘要中输出 SHA256。普通 `push` / `pull request` / 草稿保存均不会触发编译；附件运行仍需 .NET 8 Desktop Runtime x64。
+`.github/workflows/release.yml` 由 GitHub Actions（Windows）在 **发布 Release**（`release: published`）时自动触发，也可在仓库 **Actions → Build Release → Run workflow** 手动触发（默认编译所选分支，通常为 `main`）：检出对应 tag 或分支源码 → 运行离线核心回归测试 → 按上述参数编译单文件版 → 输出 Actions Artifact `NupEditor-win-x64` 并在构建摘要中记录 SHA256；Release 触发时还会将 `NupEditor.exe` 作为附件上传到该 Release。普通 `push` / `pull request` / 草稿保存均不会触发编译；产物运行仍需 .NET 8 Desktop Runtime x64。
 
 ## 测试
 
