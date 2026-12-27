@@ -65,6 +65,13 @@ jobs:
           $exe = 'publish-single/NupEditor.exe'
           $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $size = (Get-Item $exe).Length
-          "### NupEditor release build`n- Tag: $env:RELEASE_TAG`n- Asset: NupEditor.exe ($size bytes)`n- SHA256: ``$hash```n- Requires: .NET 8 Desktop Runtime x64" | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $summary = @(
+            '### NupEditor release build'
+            "- Tag: $env:RELEASE_TAG"
+            "- Asset: NupEditor.exe ($size bytes)"
+            "- SHA256: $hash"
+            '- Requires: .NET 8 Desktop Runtime x64'
+          ) -join "`n"
+          $summary | Add-Content -Path $env:GITHUB_STEP_SUMMARY
           gh release upload $env:RELEASE_TAG $exe --clobber
           if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
