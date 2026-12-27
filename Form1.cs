@@ -93,9 +93,21 @@ public partial class Form1 : Form
     private CancellationTokenSource diagCts = null;
     private DiagReport lastDiagReport = null;
 
+    // 游戏文件重组顶层页控件
+    private TextBox txtOrderNup = null, txtOrderOut = null;
+    private RichTextBox txtOrderReport = null;
+    private bool orderInConclusion = false, orderConclusionWarn = false;
+    private Font orderStatusNormalFont = null, orderStatusBoldFont = null;
+    private Button btnOrderRun = null, btnOrderCancel = null;
+    private ProgressBar orderProgress = null;
+    private Label orderStatus = null;
+    private CancellationTokenSource orderCts = null;
+    private HomeOrderEstimate lastOrderEstimate = null;
+    private string orderAutoOut = null;
+
     public Form1()
     {
-        Text = "NUP 管理器 v1.02  2026-12-24";
+        Text = "NUP 管理器 v1.03  2026-12-27";
         StartPosition = FormStartPosition.CenterScreen;
         // DPI 策略：DpiUnawareGdiScaled（csproj）+ AutoScaleMode.None。
         // 程序始终按 96 DPI 逻辑坐标布局，Windows 对整个窗口做等比 GDI 缩放，
@@ -112,7 +124,7 @@ public partial class Form1 : Form
         tabs = new TabControl { Dock = DockStyle.Fill };
         // 高 DPI GDI 缩放下切换标签页时，强制整页重绘以清除残影/杂色
         tabs.SelectedIndexChanged += (s, e) => { tabs.SelectedTab?.Invalidate(true); tabs.SelectedTab?.Update(); };
-        // 顶层三页：「信息修改/压制nup」（内部 4 个子页）、「解包」与「完整性诊断」
+        // 顶层四页：「信息修改/压制nup」（内部 4 个子页）、「解包」「完整性诊断」与「HOME 顺序重排」
         var editPage = new TabPage("信息修改/压制nup");
         editTabs = new TabControl { Dock = DockStyle.Fill };
         editTabs.SelectedIndexChanged += (s, e) => { editTabs.SelectedTab?.Invalidate(true); editTabs.SelectedTab?.Update(); };
@@ -124,6 +136,7 @@ public partial class Form1 : Form
         tabs.TabPages.Add(editPage);
         tabs.TabPages.Add(BuildArchiveTab());
         tabs.TabPages.Add(BuildDiagnosticsTab());
+        tabs.TabPages.Add(BuildHomeOrderTab());
 
         txtLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
             ScrollBars = System.Windows.Forms.ScrollBars.Vertical, WordWrap = true,
@@ -670,6 +683,7 @@ public partial class Form1 : Form
 
     private void PackFolder()
     {
+        if (busy) return;
         if (sourceKind != SourceKind.Folder || string.IsNullOrWhiteSpace(currentFolder) || !Directory.Exists(currentFolder))
         { MessageBox.Show(this, "请先在「基础信息」页选择「游戏文件夹」方式并打开解包目录", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string outNup = txtOutput.ForeColor == Color.Gray ? "" : txtOutput.Text.Trim();
@@ -705,15 +719,119 @@ public partial class Form1 : Form
             PkgSpecsOverride = editedSpecs, FileOverrides = fileOverrides,
         };
         string src = currentFolder;
-        Log($"开始压制 {src} → {outNup}（档位 {level}，大文件 raw={packOpt.LargeRaw}，复验={packOpt.Verify}）");
-        RunPackAsync(ct =>
+        // 点击压制时先只读预分析：按默认压制规则模拟 HOME 单调性，只在会走回退时询问策略
+        void StartPack(bool direct, bool degraded = false)
         {
-            var res = NupArchive.Pack(src, outNup, packOpt,
-                new Progress<ArchiveProgress>(p => SetPackProgress(p.Percent, p.Stage, p.Detail)), ct);
-            foreach (var line in res.Lines) LogOnly(line);
-            SetProgress(100);
-            BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
+            packOpt.HomeDirectOrder = direct;
+            Log($"开始压制 {src} → {outNup}（档位 {level}，大文件 raw={packOpt.LargeRaw}，重组策略={packOpt.HomeDirectOrder}，复验={packOpt.Verify}）");
+            RunPackAsync(ct =>
+            {
+                var res = NupArchive.Pack(src, outNup, packOpt,
+                    new Progress<ArchiveProgress>(p => SetPackProgress(p.Percent, p.Stage, p.Detail)), ct);
+                foreach (var line in res.Lines) LogOnly(line);
+                SetProgress(100);
+                if (degraded)
+                {
+                    LogOnly("【提示】" + BuildPackDegradedNotice().Replace("\r\n", " "));
+                    BeginInvoke(new Action(() =>
+                    {
+                        lblStatus.Text = "就绪";
+                        MessageBox.Show(this, BuildPackDegradedNotice(), "未进行游戏文件重组",
+                            MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }));
+                }
+                else BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
+            });
+        }
+        busy = true;
+        var preCts = new CancellationTokenSource();
+        packCts = preCts;
+        SetBusy(true);
+        lblStatus.Text = "正在分析压制结构（只读，仅读文件指纹，可点「取消压制」中止）…";
+        void EndPreAnalysis()
+        {
+            if (ReferenceEquals(packCts, preCts)) { packCts?.Dispose(); packCts = null; }
+            busy = false;
+            SetBusy(false);
+        }
+        void CancelPreAnalysis()
+        {
+            EndPreAnalysis();
+            LogOnly("已取消压制，未写入任何文件");
+            lblStatus.Text = "就绪";
+        }
+        Task.Run(() =>
+        {
+            try
+            {
+                var pv = NupArchive.PreviewHomeDirect(src, packOpt, preCts.Token);
+                preCts.Token.ThrowIfCancellationRequested();
+                BeginInvoke(new Action(() =>
+                {
+                    if (preCts.IsCancellationRequested) { CancelPreAnalysis(); return; }
+                    EndPreAnalysis();
+                    bool direct = false;
+                    if (pv.NeedsReorder)
+                    {
+                        LogOnly(pv.Summary);
+                        string msg = BuildHomeOrderPrompt(pv.ExpandBytesUpper, true);
+                        var ans = MessageBox.Show(this, msg, "游戏文件重组", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                        if (ans == DialogResult.Cancel)
+                        {
+                            LogOnly("已取消压制，未写入任何文件");
+                            lblStatus.Text = "就绪";
+                            return;
+                        }
+                        direct = ans == DialogResult.Yes;
+                    }
+                    else LogOnly(pv.Summary);
+                    StartPack(direct);
+                }));
+            }
+            catch (OperationCanceledException)
+            {
+                BeginInvoke(new Action(CancelPreAnalysis));
+            }
+            catch (Exception ex)
+            {
+                // 预分析属于增强提示，失败不得阻断原有压制功能：按默认策略继续，并明确告知未做重组
+                BeginInvoke(new Action(() =>
+                {
+                    if (preCts.IsCancellationRequested) { CancelPreAnalysis(); return; }
+                    EndPreAnalysis();
+                    Log("压制前分析失败（不影响压制，按默认策略继续）: " + ex.Message);
+                    Log("注意：本次未进行游戏文件重组优化，输出为默认压制文件；完成后另会弹出提示。");
+                    StartPack(false, true);
+                }));
+            }
         });
+    }
+
+    // 压制前分析失败、降级为默认压制时的明确告知文案
+    internal static string BuildPackDegradedNotice()
+    {
+        return "本次压制前分析失败，已按默认策略完成压制，未进行游戏文件重组优化。\r\n" +
+               "用 SeedSwap 安装时可能占用主机双倍存储空间；如需避免，可对输出的 NUP 使用「游戏文件重组」页处理。";
+    }
+
+    // 策略询问文案（用户定稿，简洁直述）；forPack=true 用于文件夹压制，false 用于另存
+    private static string BuildHomeOrderPrompt(long growBytes, bool forPack = false)
+    {
+        string size = growBytes >= 1_000_000_000
+            ? $"{growBytes / 1e9:F2} GB" : $"{growBytes / 1e6:F1} MB";
+        string head = forPack
+            ? "当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间，"
+            : "当前游戏会在使用seedswap安装时占用主机双倍存储空间，";
+        return head + "进行游戏文件重组优化后，" +
+               "可通过seedswap串流安装，不占用额外空间。" +
+               $"预计重组会使游戏文件变大 {size}。\r\n" +
+               "需要进行文件重组，请选择“是”；不重组，选择“否”；不进入下一步，选择“取消”。";
+    }
+
+    // 重组另存的原子提交：outPath 由本次 WriteFile 刚写出，必然已存在，需覆盖替换
+    internal static void CommitReorderOutput(string outPath, string tmpOrder)
+    {
+        File.Move(tmpOrder, outPath, true);
     }
 
     private void SetPackProgress(int pct, string stage, string detail)
@@ -1045,6 +1163,292 @@ public partial class Form1 : Form
         return page;
     }
 
+    private TabPage BuildHomeOrderTab()
+    {
+        var page = new TabPage("游戏文件重组");
+        var stack = MakeStack();
+        page.Controls.Add(stack);
+
+        AddStack(stack, MakeLabel("打开 NUP 后自动判断文件结构并估算重组增容（只读，不读游戏内容）。若 SeedSwap 安装时会走回退路线，建议先在 PC 上重组以省下 Switch 2 主机上的双倍空间；原件始终只读。", true), 22);
+        AddStack(stack, MakeRow("NUP 文件:", out txtOrderNup, "选择要检查 / 重组的 nup 文件…",
+            MakeButton("浏览…", 82, (s, e) =>
+            {
+                using var dlg = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*", Title = "选择要检查的 NUP 文件" };
+                if (dlg.ShowDialog(this) == DialogResult.OK) SetOrderNup(dlg.FileName);
+            })), RowH + 4);
+        txtOrderNup.TextChanged += (s, e) =>
+        {
+            lastOrderEstimate = null;
+            orderAutoOut = null;
+            SuggestOrderOutput();
+            UpdateModeUi();
+            string p = txtOrderNup.Text?.Trim();
+            if (!string.IsNullOrEmpty(p) && File.Exists(p)) RunOrderEstimate();
+            else if (txtOrderReport != null) { txtOrderReport.Clear(); SetOrderProgress(0, "就绪：选择 NUP 后自动分析"); }
+        };
+        AddStack(stack, MakeRow("输出路径:", out txtOrderOut, "自动: <NUP 文件名>_reordered.nup",
+            MakeButton("浏览…", 82, (s, e) =>
+            {
+                using var dlg = new SaveFileDialog { Filter = "NUP 文件 (*.nup)|*.nup", Title = "选择重组输出路径", FileName = Path.GetFileName(txtOrderOut.Text) };
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    txtOrderOut.Text = dlg.FileName;
+                    txtOrderOut.ForeColor = SystemColors.WindowText;
+                    orderAutoOut = null;
+                }
+            })), RowH + 4);
+
+        var bar = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+            Margin = Padding.Empty, Padding = Padding.Empty,
+        };
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var actionBar = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty,
+        };
+        btnOrderRun = MakeButton("重组并复验（另存新文件）", 190, (s, e) => RunOrderReorder());
+        btnOrderRun.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        btnOrderCancel = MakeButton("取消", 72, (s, e) => orderCts?.Cancel());
+        actionBar.Controls.Add(btnOrderRun);
+        actionBar.Controls.Add(btnOrderCancel);
+        bar.Controls.Add(actionBar, 1, 0);
+        AddStack(stack, bar, RowH + 8);
+
+        var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
+        txtOrderReport = new RichTextBox
+        {
+            Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
+            ScrollBars = System.Windows.Forms.RichTextBoxScrollBars.Vertical, WordWrap = true,
+            Font = new Font("Consolas", 9),
+            BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220),
+            DetectUrls = false,
+        };
+        orderProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
+        orderStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true, Text = "就绪" };
+        reportPanel.Controls.Add(txtOrderReport);
+        reportPanel.Controls.Add(orderProgress);
+        reportPanel.Controls.Add(orderStatus);
+        int row = stack.RowStyles.Count;
+        stack.RowCount = row + 1;
+        stack.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        stack.Controls.Add(reportPanel, 0, row);
+
+        UpdateModeUi();
+        return page;
+    }
+
+    private static string SuggestOrderOutputPath(string src)
+    {
+        string dir = Path.GetDirectoryName(Path.GetFullPath(src));
+        string stem = Path.GetFileNameWithoutExtension(src);
+        return Path.Combine(dir, stem + "_reordered.nup");
+    }
+
+    private void SuggestOrderOutput()
+    {
+        if (txtOrderOut == null) return;
+        string src = txtOrderNup?.Text?.Trim();
+        if (string.IsNullOrEmpty(src) || !File.Exists(src)) return;
+        string want = SuggestOrderOutputPath(src);
+        if (orderAutoOut == null || txtOrderOut.ForeColor == Color.Gray ||
+            string.IsNullOrWhiteSpace(txtOrderOut.Text) || txtOrderOut.Text.Contains("…"))
+        {
+            txtOrderOut.Text = want;
+            txtOrderOut.ForeColor = SystemColors.WindowText;
+            orderAutoOut = want;
+        }
+    }
+
+    private void SetOrderNup(string path)
+    {
+        if (txtOrderNup == null) return;
+        bool same = string.Equals(txtOrderNup.Text, path, StringComparison.OrdinalIgnoreCase);
+        txtOrderNup.Text = path;
+        txtOrderNup.ForeColor = SystemColors.WindowText;
+        txtOrderNup.SelectionStart = txtOrderNup.Text.Length;
+        lastOrderEstimate = null;
+        orderAutoOut = null;
+        SuggestOrderOutput();
+        UpdateModeUi();
+        // TextChanged triggers the automatic analysis; handle the identical-path case too.
+        if (same && File.Exists(path)) RunOrderEstimate();
+    }
+
+    private static readonly Color OrderNormalFg = Color.FromArgb(220, 220, 220);
+    private static readonly Color OrderNormalBg = Color.FromArgb(30, 30, 30);
+    private static readonly Color OrderWarnFg = Color.FromArgb(255, 184, 92);
+    private static readonly Color OrderWarnBodyFg = Color.FromArgb(255, 220, 170);
+    private static readonly Color OrderWarnBg = Color.FromArgb(66, 44, 18);
+    private static readonly Color OrderOkFg = Color.FromArgb(110, 224, 140);
+    private static readonly Color OrderOkBodyFg = Color.FromArgb(190, 240, 205);
+    private static readonly Color OrderOkBg = Color.FromArgb(20, 56, 32);
+    private static readonly Font OrderConclusionFont = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
+
+    private void SetOrderStyle(Color fg, Color bg, Font font)
+    {
+        txtOrderReport.SelectionStart = txtOrderReport.TextLength;
+        txtOrderReport.SelectionLength = 0;
+        txtOrderReport.SelectionColor = fg;
+        txtOrderReport.SelectionBackColor = bg;
+        txtOrderReport.SelectionFont = font;
+    }
+
+    private void AppendOrder(string line)
+    {
+        if (txtOrderReport == null) return;
+        if (txtOrderReport.InvokeRequired) { BeginInvoke(new Action<string>(AppendOrder), line); return; }
+        if (string.IsNullOrEmpty(line) || line.TrimStart(' ').Length == 0)
+        {
+            var t = txtOrderReport.Text.Replace("\r\n", "\n");
+            if (t.Length == 0 || !t.EndsWith("\n\n"))
+            {
+                SetOrderStyle(OrderNormalFg, OrderNormalBg, txtOrderReport.Font);
+                txtOrderReport.AppendText("\r\n");
+            }
+        }
+        else
+        {
+            if (line.StartsWith("══ 开始重组写入", StringComparison.Ordinal) ||
+                (orderInConclusion && line.StartsWith("────", StringComparison.Ordinal)))
+                orderInConclusion = false;
+            if (line.Contains("【结论】"))
+            {
+                orderInConclusion = true;
+                orderConclusionWarn = line.Contains("建议进行");
+            }
+            bool head = line.Contains("【结论】");
+            Color fg = orderConclusionWarn ? (head ? OrderWarnFg : OrderWarnBodyFg) : (head ? OrderOkFg : OrderOkBodyFg);
+            Color bg = orderInConclusion ? (orderConclusionWarn ? OrderWarnBg : OrderOkBg) : OrderNormalBg;
+            SetOrderStyle(orderInConclusion ? fg : OrderNormalFg, bg, head ? OrderConclusionFont : txtOrderReport.Font);
+            AppendWrapped(txtOrderReport, line + "\r\n");
+            SetOrderStyle(OrderNormalFg, OrderNormalBg, txtOrderReport.Font);
+        }
+        txtOrderReport.SelectionStart = txtOrderReport.TextLength;
+        txtOrderReport.ScrollToCaret();
+    }
+
+    private void SetOrderProgress(int pct, string msg = null)
+    {
+        if (orderProgress == null) return;
+        if (orderProgress.InvokeRequired) { BeginInvoke(new Action<int, string>(SetOrderProgress), pct, msg); return; }
+        orderProgress.Value = Math.Max(0, Math.Min(100, pct));
+        if (!string.IsNullOrEmpty(msg)) orderStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
+        bool warn = msg != null && msg.StartsWith("建议进行游戏文件重组", StringComparison.Ordinal);
+        bool ok = msg != null && msg.StartsWith("不需要文件重组", StringComparison.Ordinal);
+        orderStatus.ForeColor = warn ? Color.FromArgb(165, 78, 0) : ok ? Color.FromArgb(0, 118, 54) : SystemColors.ControlText;
+        if (orderStatusNormalFont == null) { orderStatusNormalFont = orderStatus.Font; orderStatusBoldFont = new Font(orderStatus.Font, FontStyle.Bold); }
+        orderStatus.Font = warn || ok ? orderStatusBoldFont : orderStatusNormalFont;
+    }
+
+    private void RunOrderEstimate()
+    {
+        string path = txtOrderNup?.Text?.Trim();
+        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+        if (busy) return;
+        busy = true;
+        lastOrderEstimate = null;
+        orderCts = new CancellationTokenSource();
+        SetBusy(true);
+        txtOrderReport.Clear();
+        orderInConclusion = false;
+        SetOrderProgress(0, "正在判断文件结构并估算增容（只读，不读游戏内容）…");
+        var token = orderCts.Token;
+        Task.Run(() =>
+        {
+            try
+            {
+                var est = NupHomeOrder.Estimate(path, token);
+                BeginInvoke(new Action(() =>
+                {
+                    lastOrderEstimate = est;
+                    foreach (var l in est.Lines) AppendOrder(l);
+                    SetOrderProgress(100, est.AdviceShort + (est.NeedsReorder
+                        ? "：预计增量 " + est.Delta.ToString("+#,##0;-#,##0;0") + " B"
+                        : "，SeedSwap 可直接安装"));
+                    UpdateModeUi();
+                }));
+            }
+            catch (OperationCanceledException)
+            {
+                BeginInvoke(new Action(() => { AppendOrder("已取消"); SetOrderProgress(0, "已取消"); }));
+            }
+            catch (Exception ex)
+            {
+                BeginInvoke(new Action(() => { AppendOrder("分析失败: " + ex.Message); SetOrderProgress(0, "分析失败"); }));
+            }
+            finally { BeginInvoke(new Action(() => { busy = false; orderCts = null; SetBusy(false); UpdateModeUi(); })); }
+        }, token);
+    }
+
+    private void RunOrderReorder()
+    {
+        string src = txtOrderNup?.Text?.Trim();
+        string dst = txtOrderOut?.Text?.Trim();
+        if (string.IsNullOrEmpty(src) || !File.Exists(src))
+        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (string.IsNullOrEmpty(dst))
+        { MessageBox.Show(this, "请指定输出路径", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
+        { MessageBox.Show(this, "输出路径不能与源文件相同；重组只输出新文件，原件不动。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (busy) return;
+        var est = lastOrderEstimate;
+        if (est == null || est.SourcePath != Path.GetFullPath(src))
+        {
+            MessageBox.Show(this, "请等待自动分析完成后再重组。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (!est.NeedsReorder)
+        { MessageBox.Show(this, "不需要文件重组：SeedSwap 安装该游戏时不会走回退路线。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (!est.Monotonic)
+        { MessageBox.Show(this, "重组后结构预检未通过，拒绝写入。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+        if (File.Exists(dst))
+        { MessageBox.Show(this, "输出文件已存在，请先换一个路径（不会覆盖已有文件）。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        string msg = $"即将重组并另存为新文件：\r\n{dst}\r\n\r\n" +
+            $"当前: {est.SourceSize / 1e9:F2} GB → 预计: {est.EstimatedNewSize / 1e9:F2} GB（增量 {est.Delta:+#,##0;-#,##0;0} B）\r\n" +
+            $"跨 title 共享展开: {est.SharedDiffExtents:N0} 个 extent\r\n\r\n原件全程只读；完成后会全量复验 SHA-256 与 meta TLV。继续？";
+        if (MessageBox.Show(this, msg, "确认游戏文件重组", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        busy = true;
+        orderCts = new CancellationTokenSource();
+        SetBusy(true);
+        txtOrderReport.Clear();
+        orderInConclusion = false;
+        foreach (var l in est.Lines) AppendOrder(l);
+        AppendOrder("══ 开始重组写入 ══");
+        SetOrderProgress(0, "写入新文件…");
+        var token = orderCts.Token;
+        Task.Run(() =>
+        {
+            try
+            {
+                var done = NupHomeOrder.Reorder(src, dst,
+                    new Progress<string>(m => AppendOrder("  " + m)),
+                    new Progress<int>(p => SetOrderProgress(p)), token);
+                BeginInvoke(new Action(() =>
+                {
+                    AppendOrder("OK — 已完成并复验通过：" + dst);
+                    SetOrderProgress(100, "完成：" + dst);
+                }));
+            }
+            catch (OperationCanceledException)
+            {
+                BeginInvoke(new Action(() => { AppendOrder("已取消，临时文件已清理"); SetOrderProgress(0, "已取消"); }));
+            }
+            catch (Exception ex)
+            {
+                BeginInvoke(new Action(() => { AppendOrder("重组失败: " + ex.Message); SetOrderProgress(0, "重组失败"); }));
+            }
+            finally { BeginInvoke(new Action(() => { busy = false; orderCts = null; SetBusy(false); UpdateModeUi(); })); }
+        }, token);
+    }
+
     private void SetDiagNup(string path)
     {
         if (txtDiagNup == null) return;
@@ -1226,15 +1630,28 @@ public partial class Form1 : Form
     // 所有行统一左端对齐、不缩进，窗口任意缩放均自动重排。
     // 整块文本一次 AppendText 完成，不做逐行选区/段落属性设置，避免 RichTextBox 的
     // 选区蓝条晃动与额外重绘开销，刷新流畅度与普通文本框一致。
-    private static void AppendWrapped(TextBox box, string text)
+    private static void AppendWrapped(TextBoxBase box, string text)
     {
         if (string.IsNullOrEmpty(text)) return;
         var sb = new System.Text.StringBuilder(text.Length);
-        foreach (string raw in text.Replace("\r\n", "\n").Split('\n'))
+        bool prevBlank = false;
+        string[] parts = text.Replace("\r\n", "\n").Split('\n');
+        for (int i = 0; i < parts.Length; i++)
         {
-            string line = raw.TrimStart(' ');
-            if (line.Length == 0) continue;
+            string line = parts[i].TrimStart(' ');
+            if (line.Length == 0)
+            {
+                // 保留内部单个空行（合并连续空行、不把末尾换行算作空行），用于分隔结论段
+                if (i < parts.Length - 1 && !prevBlank &&
+                    (sb.Length > 0 || (box.TextLength > 0 && box.Text.Replace("\r\n", "\n").EndsWith("\n"))))
+                {
+                    sb.Append("\r\n");
+                    prevBlank = true;
+                }
+                continue;
+            }
             sb.Append(line).Append("\r\n");
+            prevBlank = false;
         }
         if (sb.Length > 0) box.AppendText(sb.ToString());
     }
@@ -1410,6 +1827,14 @@ public partial class Form1 : Form
             !string.IsNullOrWhiteSpace(txtDiagNup.Text) && File.Exists(txtDiagNup.Text);
         if (btnDiagFix != null) btnDiagFix.Enabled = !busy && lastDiagReport != null && lastDiagReport.CanFixS2eUnder;
         if (btnDiagCancel != null) btnDiagCancel.Enabled = busy && diagCts != null;
+        bool orderPathOk = txtOrderNup != null && !string.IsNullOrWhiteSpace(txtOrderNup.Text) && File.Exists(txtOrderNup.Text);
+        if (btnOrderRun != null) btnOrderRun.Enabled = !busy && orderPathOk && lastOrderEstimate != null &&
+            lastOrderEstimate.NeedsReorder && lastOrderEstimate.Monotonic &&
+            lastOrderEstimate.SourcePath == Path.GetFullPath(txtOrderNup.Text) &&
+            !string.Equals(Path.GetFullPath(txtOrderNup.Text),
+                string.IsNullOrWhiteSpace(txtOrderOut?.Text) ? "" : Path.GetFullPath(txtOrderOut.Text),
+                StringComparison.OrdinalIgnoreCase);
+        if (btnOrderCancel != null) btnOrderCancel.Enabled = busy && orderCts != null;
         SyncOutputForMode();
     }
 
@@ -1516,6 +1941,7 @@ public partial class Form1 : Form
             }
             SetDiagNup(path);    // 同步到「完整性诊断」顶层页，方便直接一键体检
             SetArchiveNup(path); // 同步到「解包」页，自动带出输出目录并读取 pkg 列表
+            SetOrderNup(path);   // 同步到「HOME 顺序重排」顶层页
             UpdateModeUi();
             Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；解包页与诊断页已同步 NUP 路径");
         }
@@ -1733,7 +2159,7 @@ public partial class Form1 : Form
             string warn =
                 "⚠ 原地修改风险提示 ⚠\n\n" +
                 "你没有勾选「备份原文件」，程序将直接修改原文件：\n  " + src + "\n\n" +
-                "修改仅涉及 meta / TOC / superblock，游戏数据本体不改动；但：\n" +
+                "修改仅涉及 meta / TOC / superblock，游戏数据本体不改动，也不会做文件重组判断或额外耗时分析；但：\n" +
                 " • 写入过程中若断电、蓝屏或强制退出，原文件可能损坏且无法恢复；\n" +
                 " • 修改后无法撤销（除非你事先自行另存副本）。\n\n" +
                 "强烈建议勾选「备份原文件」输出新文件。确定仍要直接修改原文件吗？";
@@ -1743,23 +2169,95 @@ public partial class Form1 : Form
         if (!string.IsNullOrWhiteSpace(txtIcon.Text) && File.Exists(txtIcon.Text) && processedIcon == null)
             PreviewIcon();
 
-        RunApplyAsync(ct =>
+        // 未勾选「备份原文件」时用户本意是快速修改信息：直接原地写入，不调用 Estimate、不弹窗询问重组策略
+        if (!backup)
         {
-            try
+            RunApplyAsync(ct =>
             {
+                Log("原地快速修改信息：仅更新 meta / TOC / superblock，不进行文件重组判断，游戏数据本体不动");
                 var res = NupCore.WriteFile(src, outPath, -1, opt, new Progress<string>(Log),
                     new Progress<NupCore.WriteProgress>(p => SetProgress(p.Percent, p.Message)), ct);
                 foreach (var line in res.SummaryLines) LogOnly(line);
                 SetProgress(100);
                 BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
-            }
-            catch (OperationCanceledException)
+            });
+            return;
+        }
+
+        // 另存新文件时，先只读分析源 NUP 的 HOME 顺序；若会走回退，由用户选择是否采用重组策略
+        void StartWrite(bool reorder)
+        {
+            string tmpOrder = null;
+            bool reorderReady = false; // 重组已全量复验通过：后续提交异常不得删除已生成的成果
+            void Cleanup()
             {
-                // 取消时清理本次新建但未提交的输出文件；已存在的覆盖目标和原地修改的源文件都不动
-                try { if (backup && !outExistedBefore && File.Exists(outPath)) File.Delete(outPath); }
-                catch { /* 清理失败不掩盖取消结果 */ }
-                throw;
+                if (reorderReady) return;
+                try { if (tmpOrder != null && File.Exists(tmpOrder)) File.Delete(tmpOrder); }
+                catch { /* 清理失败不掩盖原始错误 */ }
+                // 取消/失败时清理本次新建但未提交的输出文件；已存在的覆盖目标不动
+                try { if (!outExistedBefore && File.Exists(outPath)) File.Delete(outPath); }
+                catch { /* 清理失败不掩盖原始错误 */ }
             }
+            RunApplyAsync(ct =>
+            {
+                try
+                {
+                    Log($"【另存策略】{(reorder ? "减少主机安装空间占用（保存信息后按 HOME 顺序重组）" : "默认保存（仅改信息，保持原物理布局）")}");
+                    var res = NupCore.WriteFile(src, outPath, -1, opt, new Progress<string>(Log),
+                        new Progress<NupCore.WriteProgress>(p => SetProgress(p.Percent, p.Message)), ct);
+                    foreach (var line in res.SummaryLines) LogOnly(line);
+                    if (reorder)
+                    {
+                        tmpOrder = outPath + ".reorder.tmp";
+                        if (File.Exists(tmpOrder)) File.Delete(tmpOrder);
+                        Log("正在按减少主机安装空间占用策略重组另存文件（源文件不动）…");
+                        NupHomeOrder.Reorder(outPath, tmpOrder,
+                            new Progress<string>(m => LogOnly("  " + m)),
+                            new Progress<int>(p => SetProgress(p, "重组另存")), ct);
+                        reorderReady = true;
+                        CommitReorderOutput(outPath, tmpOrder);
+                        tmpOrder = null;
+                        Log("重组策略完成：另存文件已按 HOME 单调顺序排列，SeedSwap 可直接串流安装");
+                    }
+                    SetProgress(100);
+                    BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
+                }
+                catch (OperationCanceledException) { Cleanup(); throw; }
+                catch { Cleanup(); throw; }
+            });
+        }
+
+        busy = true;
+        SetBusy(true);
+        lblStatus.Text = "正在分析 NUP 文件结构（只读，不读游戏内容）…";
+        Task.Run(() =>
+        {
+            try { return NupHomeOrder.Estimate(src); }
+            catch { return null; }
+        }).ContinueWith(t =>
+        {
+            BeginInvoke(new Action(() =>
+            {
+                busy = false;
+                SetBusy(false);
+                var est = t.Result;
+                bool reorder = false;
+                if (est != null && est.NeedsReorder)
+                {
+                    LogOnly(est.Summary);
+                    string msg = BuildHomeOrderPrompt(est.Delta);
+                    var ans = MessageBox.Show(this, msg, "游戏文件重组", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    if (ans == DialogResult.Cancel)
+                    {
+                        LogOnly("已取消另存，未写入任何文件");
+                        lblStatus.Text = "就绪";
+                        return;
+                    }
+                    reorder = ans == DialogResult.Yes;
+                }
+                else if (est != null) LogOnly(est.AdviceShort);
+                StartWrite(reorder);
+            }));
         });
     }
 

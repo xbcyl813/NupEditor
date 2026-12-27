@@ -346,13 +346,102 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.02  2026-12-24") throw new Exception("程序标题应为「NUP 管理器 v1.02  2026-12-24」，实际: " + f.Text);
+                    if (f.Text != "NUP 管理器 v1.03  2026-12-27") throw new Exception("程序标题应为「NUP 管理器 v1.03  2026-12-27」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
-                    if (topTabs.TabPages.Count != 3 || topTabs.TabPages[0].Text != "信息修改/压制nup" ||
-                        topTabs.TabPages[1].Text != "解包" || topTabs.TabPages[2].Text != "完整性诊断")
-                        throw new Exception("顶层标签应为「信息修改/压制nup」「解包」「完整性诊断」");
+                    if (topTabs.TabPages.Count != 4 || topTabs.TabPages[0].Text != "信息修改/压制nup" ||
+                        topTabs.TabPages[1].Text != "解包" || topTabs.TabPages[2].Text != "完整性诊断" ||
+                        topTabs.TabPages[3].Text != "游戏文件重组")
+                        throw new Exception("顶层标签应为「信息修改/压制nup」「解包」「完整性诊断」「游戏文件重组」");
+                    if (typeof(Form1).GetField("btnOrderEstimate", flags) != null)
+                        throw new Exception("估算增容按钮已取消，选中文件后自动分析");
+                    if (typeof(Form1).GetField("chkPackHomeDirect", flags) != null)
+                        throw new Exception("压制策略不做常驻开关，点击压制时自动判断并弹窗询问");
+                    var suggestOrder = typeof(Form1).GetMethod("SuggestOrderOutputPath",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    if (suggestOrder == null) throw new Exception("缺少 SuggestOrderOutputPath");
+                    string suggestedOrder = (string)suggestOrder.Invoke(null, new object[] { Path.Combine("C:\\tmp", "Game.nup") });
+                    if (suggestedOrder != Path.Combine("C:\\tmp", "Game_reordered.nup"))
+                        throw new Exception("重组默认输出后缀应为 _reordered.nup，实际: " + suggestedOrder);
+                    if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
+                        throw new Exception("重组输出路径提示应显示 _reordered.nup");
+                    var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    if (promptMethod == null) throw new Exception("缺少 BuildHomeOrderPrompt");
+                    string promptSave = (string)promptMethod.Invoke(null, new object[] { 5_220_000_000L, false });
+                    string promptPack = (string)promptMethod.Invoke(null, new object[] { 5_380_000_000L, true });
+                    string wantTail = "进行游戏文件重组优化后，可通过seedswap串流安装，不占用额外空间。预计重组会使游戏文件变大 ";
+                    string wantChoice = "\r\n需要进行文件重组，请选择“是”；不重组，选择“否”；不进入下一步，选择“取消”。";
+                    if (promptSave != "当前游戏会在使用seedswap安装时占用主机双倍存储空间，" + wantTail + "5.22 GB。" + wantChoice ||
+                        promptPack != "当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间，" + wantTail + "5.38 GB。" + wantChoice)
+                        throw new Exception("策略询问文案与用户定稿不一致");
+                    Console.WriteLine("【另存策略询问文案】\r\n" + promptSave);
+                    Console.WriteLine("【压制策略询问文案】\r\n" + promptPack);
+                    if (new PackOptions().HomeDirectOrder)
+                        throw new Exception("文件夹压制默认策略必须保持原有行为（HomeDirectOrder=false）");
+                    var degradedMethod = typeof(Form1).GetMethod("BuildPackDegradedNotice",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    if (degradedMethod == null) throw new Exception("缺少 BuildPackDegradedNotice");
+                    string degradedText = (string)degradedMethod.Invoke(null, null);
+                    if (!degradedText.Contains("未进行游戏文件重组优化") || !degradedText.Contains("默认策略") ||
+                        !degradedText.Contains("「游戏文件重组」页"))
+                        throw new Exception("压制降级提示未明确告知未输出重组版 NUP");
+                    // 预分析阶段接入取消：PackFolder 生成的后台方法应把 CancellationToken 传入
+                    // PreviewHomeDirect，并捕获 OperationCanceledException 后直接结束、不写文件
+                    {
+                        bool hasCtPreview = false, hasCancelCatch = false;
+                        const System.Reflection.BindingFlags mflags =
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static |
+                            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+                        var types = new[] { typeof(Form1) }
+                            .Concat(typeof(Form1).GetNestedTypes(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic));
+                        foreach (var t in types)
+                        foreach (var mi in t.GetMethods(mflags))
+                        {
+                            var body = mi.GetMethodBody();
+                            if (body == null) continue;
+                            foreach (var clause in body.ExceptionHandlingClauses)
+                                if (clause.Flags == System.Reflection.ExceptionHandlingClauseOptions.Clause &&
+                                    clause.CatchType == typeof(OperationCanceledException))
+                                    hasCancelCatch = true;
+                            byte[] il = body.GetILAsByteArray();
+                            for (int i = 0; i + 4 < il.Length; i++)
+                            {
+                                if (il[i] != 0x28 /* call */) continue;
+                                System.Reflection.MethodBase callee;
+                                try { callee = mi.Module.ResolveMethod(BitConverter.ToInt32(il, i + 1)); }
+                                catch { continue; }
+                                if (callee is System.Reflection.MethodInfo cm && cm.Name == "PreviewHomeDirect" &&
+                                    cm.GetParameters().Length == 3 &&
+                                    cm.GetParameters()[2].ParameterType == typeof(CancellationToken))
+                                    hasCtPreview = true;
+                            }
+                        }
+                        if (!hasCtPreview || !hasCancelCatch)
+                            throw new Exception("压制预分析阶段未接入取消（传 ct=" + hasCtPreview + "，捕获取消=" + hasCancelCatch + "）");
+                    }
+                    var commitMethod = typeof(Form1).GetMethod("CommitReorderOutput",
+                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    if (commitMethod == null) throw new Exception("缺少 CommitReorderOutput");
+                    string commitDir = Path.Combine(Path.GetTempPath(), "nupeditor_commit_" + Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(commitDir);
+                    try
+                    {
+                        string dst = Path.Combine(commitDir, "out.nup");
+                        string tmpCommit = dst + ".reorder.tmp";
+                        File.WriteAllText(dst, "edited-only");
+                        File.WriteAllText(tmpCommit, "reordered");
+                        commitMethod.Invoke(null, new object[] { dst, tmpCommit });
+                        if (File.Exists(tmpCommit) || File.ReadAllText(dst) != "reordered")
+                            throw new Exception("重组另存原子覆盖提交失败");
+                    }
+                    finally { Directory.Delete(commitDir, true); }
+                    if (((System.Windows.Forms.Button)F("btnOrderRun")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnOrderCancel")).Enabled)
+                        throw new Exception("游戏文件重组顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
+                    if (!((System.Windows.Forms.TextBoxBase)F("txtOrderReport")).ReadOnly)
+                        throw new Exception("游戏文件重组报告框应为只读");
                     if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != "基础信息" ||
                         subTabs.TabPages[1].Text != "语言 / 掩码" || subTabs.TabPages[2].Text != "高级 NACP 字段" ||
                         subTabs.TabPages[3].Text != "容器 / pkg 记录")
@@ -363,11 +452,35 @@ class Program
                         throw new Exception("完整性诊断顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
                     if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
-                    foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport" })
+                    foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport", "txtOrderReport" })
                     {
-                        var lb = (System.Windows.Forms.TextBox)F(logName);
-                        if (!lb.WordWrap || lb.ScrollBars != System.Windows.Forms.ScrollBars.Vertical)
+                        var lb = (System.Windows.Forms.TextBoxBase)F(logName);
+                        bool scrollOk;
+                        if (lb is System.Windows.Forms.RichTextBox rb)
+                            scrollOk = rb.ScrollBars == System.Windows.Forms.RichTextBoxScrollBars.Vertical;
+                        else
+                            scrollOk = ((System.Windows.Forms.TextBox)lb).ScrollBars == System.Windows.Forms.ScrollBars.Vertical;
+                        if (!lb.WordWrap || !scrollOk)
                             throw new Exception(logName + " 应开启自动换行且仅保留垂直滚动条");
+                    }
+                    // 结论段应保留单个空行，并以加粗样式醒目呈现
+                    {
+                        var ord = (System.Windows.Forms.RichTextBox)F("txtOrderReport");
+                        var appendOrderMi = typeof(Form1).GetMethod("AppendOrder",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                        appendOrderMi.Invoke(f, new object[] { "明细行" });
+                        appendOrderMi.Invoke(f, new object[] { "" });
+                        appendOrderMi.Invoke(f, new object[] { "【结论】建议进行游戏文件重组" });
+                        appendOrderMi.Invoke(f, new object[] { "说明行" });
+                        string ordText = ord.Text.Replace("\r\n", "\n");
+                        if (!ordText.Contains("明细行\n\n【结论】建议进行游戏文件重组"))
+                            throw new Exception("结论行与上方内容应空一行，实际: " + ordText.Replace("\n", "|"));
+                        int headPos = ord.Text.IndexOf("【结论】", StringComparison.Ordinal);
+                        ord.Select(headPos, 4);
+                        if (!ord.SelectionFont.Bold)
+                            throw new Exception("结论行应加粗显示");
+                        if (ord.SelectionColor.ToArgb() == ord.ForeColor.ToArgb())
+                            throw new Exception("结论行应着色以区别于普通日志");
                     }
                     // 自动折行 + 统一不缩进 + 无选区蓝条：不插入固定宽度的硬换行，窗口缩放时重排不错乱
                     var appendMi = typeof(Form1).GetMethod("AppendWrapped",
@@ -531,7 +644,7 @@ class Program
                     var arcPkgs = (System.Windows.Forms.CheckedListBox)F("lstArcPkgs");
                     if (arcPkgs.Height < arcPkgs.ItemHeight * 8 + 4)
                         throw new Exception($"解包页 pkg 列表不足 8 行或末行余量不足: Height={arcPkgs.Height}, ItemHeight={arcPkgs.ItemHeight}");
-                    Console.WriteLine("PASS: 顶层三页（完整性诊断独立在解包之后）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
+                    Console.WriteLine("PASS: 顶层四页（完整性诊断、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
                     return 0;
                 }
                 if (args.Length >= 1 && args[0] == "test-sync-paths")
@@ -1648,6 +1761,158 @@ class Program
                     return 0;
                 }
                 finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+            }
+
+            if (args.Length >= 3 && args[0] == "test-extract")
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var res = NupArchive.Extract(args[1], args[2], new ExtractOptions());
+                sw.Stop();
+                Console.WriteLine($"解压完成: {res.Files} 文件, {res.Packages} pkg, {sw.ElapsedMilliseconds} ms");
+                return 0;
+            }
+            if (args.Length >= 3 && args[0] == "test-pack-homedirect")
+            {
+                bool direct = args.Length >= 4 && args[1] == "direct";
+                string folder = direct ? args[2] : args[1];
+                string outNup = direct ? args[3] : args[2];
+                var pvSw = System.Diagnostics.Stopwatch.StartNew();
+                var pv = NupArchive.PreviewHomeDirect(folder);
+                pvSw.Stop();
+                Console.WriteLine("压制前预分析: " + pv.Summary);
+                Console.WriteLine($"  预分析耗时: {pvSw.ElapsedMilliseconds} ms  shared={pv.SharedFiles} upper={pv.ExpandBytesUpper:N0} B");
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var res = NupArchive.Pack(folder, outNup, new PackOptions { HomeDirectOrder = direct });
+                sw.Stop();
+                foreach (var l in res.Lines) Console.WriteLine(l);
+                var est = NupHomeOrder.Estimate(outNup);
+                Console.WriteLine($"输出 HOME 单调: {est.OriginalMonotonic}  需要重组: {est.NeedsReorder}  backwards={est.OriginalBackwards}  max_gap={est.OriginalMaxGap}");
+                Console.WriteLine($"直装优先复验: {res.HomeDirectVerified}  展开跨 title 文件: {res.HomeDirectExpandedFiles}  多占: {res.HomeDirectExpandedBytes:N0} B");
+                Console.WriteLine($"耗时: {sw.ElapsedMilliseconds} ms");
+                return 0;
+            }
+            if (args.Length >= 2 && args[0] == "test-pack-homedirect-synth")
+            {
+                // 构造 base + addon 含跨 pkg 重复文件的文件夹，对比默认压制与直装优先压制
+                string root = args[1];
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+                string work = Path.Combine(root, "src");
+                Directory.CreateDirectory(Path.Combine(work, "base", "romfs"));
+                File.WriteAllText(Path.Combine(work, "dump-info.json"), "{\"title_id\":\"040015100B514001\"}");
+                string dlcRel = "dlc/010015100B514001/0";
+                Directory.CreateDirectory(Path.Combine(work, dlcRel.Replace('/', Path.DirectorySeparatorChar), "romfs"));
+                var rng = new Random(20261227);
+                byte[] shared = new byte[3 << 20];
+                rng.NextBytes(shared);
+                byte[] baseOnly = new byte[1 << 20];
+                rng.NextBytes(baseOnly);
+                byte[] dlcOnly = new byte[1 << 20];
+                rng.NextBytes(dlcOnly);
+                byte[] zOnly = new byte[1 << 20];
+                rng.NextBytes(zOnly);
+                // base 字典序 a < shared < z，使默认跨 pkg 去重后共享 extent 的 addon 目标偏移
+                // 先于 base 后续 z.bin 出现，构成 HOME 目标倒退（触发回退）
+                File.WriteAllBytes(Path.Combine(work, "base", "romfs", "a.bin"), baseOnly);
+                File.WriteAllBytes(Path.Combine(work, "base", "romfs", "shared.bin"), shared);
+                File.WriteAllBytes(Path.Combine(work, "base", "romfs", "z.bin"), zOnly);
+                File.WriteAllBytes(Path.Combine(work, dlcRel.Replace('/', Path.DirectorySeparatorChar), "romfs", "d.bin"), dlcOnly);
+                File.WriteAllBytes(Path.Combine(work, dlcRel.Replace('/', Path.DirectorySeparatorChar), "romfs", "shared.bin"), shared);
+                Console.WriteLine("ReadFolderPackages: " + string.Join(" | ", NupArchive.ReadFolderPackages(work).Select(s => s.Rel + " kind=" + s.Kind + " tid=" + s.TitleId.ToString("X16"))));
+                var pv = NupArchive.PreviewHomeDirect(work);
+                using (var preCts = new CancellationTokenSource())
+                {
+                    preCts.Cancel();
+                    bool preCanceled = false;
+                    try { NupArchive.PreviewHomeDirect(work, null, preCts.Token); }
+                    catch (OperationCanceledException) { preCanceled = true; }
+                    if (!preCanceled) throw new Exception("压制前预分析未响应取消令牌");
+                    Console.WriteLine("压制前预分析取消令牌: PASS");
+                }
+                Console.WriteLine("压制前预分析: " + pv.Summary);
+                Console.WriteLine($"  明细: monotonic={pv.Monotonic} backwards={pv.Backwards} maxGap={pv.MaxGap} shared={pv.SharedFiles} upper={pv.ExpandBytesUpper}");
+                if (!pv.NeedsReorder || pv.SharedFiles < 1 || pv.ExpandBytesUpper < shared.Length)
+                    throw new Exception("压制前预分析未识别出需要重组与增容上界");
+                string outDefault = Path.Combine(root, "default.nup");
+                string outDirect = Path.Combine(root, "direct.nup");
+                if (File.Exists(outDefault)) File.Delete(outDefault);
+                if (File.Exists(outDirect)) File.Delete(outDirect);
+                var rDef = NupArchive.Pack(work, outDefault, new PackOptions { HomeDirectOrder = false });
+                var rDir = NupArchive.Pack(work, outDirect, new PackOptions { HomeDirectOrder = true });
+                var eDef = NupHomeOrder.Estimate(outDefault);
+                var eDir = NupHomeOrder.Estimate(outDirect);
+                Console.WriteLine("默认压制: " + string.Join(" | ", rDef.Lines.Skip(3)));
+                Console.WriteLine($"  单调={eDef.OriginalMonotonic} 需要重组={eDef.NeedsReorder} 去重={rDef.Duplicates}");
+                Console.WriteLine("直装优先: " + string.Join(" | ", rDir.Lines.Skip(3)));
+                Console.WriteLine($"  单调={eDir.OriginalMonotonic} 需要重组={eDir.NeedsReorder} 去重={rDir.Duplicates} 展开={rDir.HomeDirectExpandedFiles} ({rDir.HomeDirectExpandedBytes:N0} B)");
+                if (!rDir.HomeDirectVerified || !eDir.OriginalMonotonic || eDir.NeedsReorder || rDir.HomeDirectExpandedFiles < 1)
+                    throw new Exception("直装优先压制未达到 HOME 单调 / 展开跨 title 共享");
+                if (rDef.Duplicates < 1 || !eDef.NeedsReorder)
+                    throw new Exception("默认压制应保留跨 pkg 去重并触发跨 title 共享导致的回退");
+                // 解压两边并核对文件 SHA 完全一致
+                foreach (var nup in new[] { outDefault, outDirect })
+                {
+                    string ext = Path.Combine(root, Path.GetFileNameWithoutExtension(nup) + "_ext");
+                    if (Directory.Exists(ext)) Directory.Delete(ext, true);
+                    NupArchive.Extract(nup, ext, new ExtractOptions());
+                    foreach (var rel in new[] { "base/romfs/a.bin", "base/romfs/shared.bin", "base/romfs/z.bin",
+                        dlcRel + "/romfs/d.bin", dlcRel + "/romfs/shared.bin" })
+                    {
+                        byte[] got = File.ReadAllBytes(Path.Combine(ext, rel.Replace('/', Path.DirectorySeparatorChar)));
+                        byte[] want = rel.EndsWith("shared.bin") ? shared : rel.EndsWith("d.bin") ? dlcOnly
+                            : rel.EndsWith("z.bin") ? zOnly : baseOnly;
+                        if (!got.SequenceEqual(want)) throw new Exception("解压内容不一致: " + rel + " in " + nup);
+                    }
+                }
+                // 模拟「修改 NUP 信息后另存 + 用户选择重组策略」的串联流程
+                string saved = Path.Combine(root, "saved_meta.nup");
+                string savedDirect = Path.Combine(root, "saved_meta_reordered.nup");
+                if (File.Exists(saved)) File.Delete(saved);
+                if (File.Exists(savedDirect)) File.Delete(savedDirect);
+                NupCore.WriteFile(outDefault, saved, -1,
+                    new NupCore.WriteOptions { DisplayVersion = "1.2.3" },
+                    new Progress<string>(_ => { }));
+                var eSaved = NupHomeOrder.Estimate(saved);
+                if (!eSaved.NeedsReorder || eSaved.SharedDiffExtents < 1 || eSaved.Delta <= 0)
+                    throw new Exception("改信息另存后应识别出仍会走回退及增容");
+                var infoSaved = NupCore.Inspect(saved);
+                if (!infoSaved.SizeOk || !infoSaved.TocShaOk)
+                    throw new Exception("改信息另存输出结构校验失败");
+                NupHomeOrder.Reorder(saved, savedDirect);
+                var eSavedDirect = NupHomeOrder.Estimate(savedDirect);
+                var infoDirect = NupCore.Inspect(savedDirect);
+                if (!infoDirect.SizeOk || !infoDirect.TocShaOk)
+                    throw new Exception("另存后重组输出结构校验失败");
+                if (!eSavedDirect.OriginalMonotonic || eSavedDirect.NeedsReorder)
+                    throw new Exception("另存后重组输出未达到 HOME 单调");
+                string versionAfter = NupCore.Resolve(NupCore.Analyze(infoDirect, savedDirect)).DisplayVersion;
+                if (versionAfter != "1.2.3")
+                    throw new Exception("重组后元数据改动丢失，实际版本: " + versionAfter);
+                Console.WriteLine($"另存串联验证: 另存判定需重组=True（共享 {eSaved.SharedDiffExtents} 块，增容 {eSaved.Delta:N0} B），" +
+                    $"重组后单调={eSavedDirect.OriginalMonotonic}，版本={versionAfter}");
+                Console.WriteLine("PASS: 直装优先压制与改信息另存重组策略均按 HOME 单调规划、解压内容一致");
+                return 0;
+            }
+            if (args.Length >= 2 && args[0] == "test-homeorder-estimate")
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var e = NupHomeOrder.Estimate(args[1]);
+                sw.Stop();
+                Console.WriteLine(e.Summary);
+                Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}");
+                Console.WriteLine($"耗时: {sw.ElapsedMilliseconds} ms");
+                return 0;
+            }
+            if (args.Length >= 3 && args[0] == "test-homeorder-apply")
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var e = NupHomeOrder.Reorder(args[1], args[2],
+                    new Progress<string>(m => Console.WriteLine("  " + m)),
+                    new Progress<int>(p => { if (p % 10 == 0) Console.WriteLine("  progress=" + p + "%"); }));
+                sw.Stop();
+                Console.WriteLine(e.Summary);
+                Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}");
+                Console.WriteLine($"耗时: {sw.ElapsedMilliseconds} ms");
+                return 0;
             }
 
             // 默认：只读解析真实 nup

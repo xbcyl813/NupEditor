@@ -40,6 +40,7 @@ namespace NupEditor
         public int Level = 3;              // 1=Fast 3=Balanced 9=Smaller
         public bool LargeRaw = true;       // >256 MiB 不压缩
         public bool Verify = true;         // 提交前全量复验
+        public bool HomeDirectOrder = false; // 直装优先：按 HOME 单调顺序规划并禁止跨 title 共享 extent，避免 SeedSwap 回退
 
         // 内存态元数据覆盖：由「基础信息」页读取文件夹后传入，源文件夹保持只读不动。
         public List<NupArchive.PkgSpec> PkgSpecsOverride;  // 非 null 时替代 ReadFolderPackages 的结果
@@ -54,7 +55,24 @@ namespace NupEditor
         public int Packages;
         public int Files;
         public int Duplicates;
+        public bool HomeDirectVerified;
+        public int HomeDirectExpandedFiles;
+        public long HomeDirectExpandedBytes;
         public List<string> Lines = new List<string>();
+    }
+
+    public sealed class HomeDirectPreview
+    {
+        public bool NeedsReorder;
+        public bool Monotonic;
+        public int Packages;
+        public int Files;
+        public int SharedFiles;
+        public long ExpandBytesUpper;
+        public long RomfsBytes;
+        public int Backwards;
+        public long MaxGap;
+        public string Summary;
     }
 
     public sealed class ArchivePkg
@@ -648,8 +666,13 @@ namespace NupEditor
             try
             {
                 Report(progress, 1, "扫描文件夹", fullIn);
-                var pkgSpecs = opt.PkgSpecsOverride ?? ReadFolderPackages(fullIn);
+                var pkgSpecs = new List<PkgSpec>(opt.PkgSpecsOverride ?? ReadFolderPackages(fullIn));
                 Require(pkgSpecs.Count > 0, "未找到可压制的 pkg 文件夹（base / updates/<ver> / dlc/<tid>/<ver>）");
+                if (opt.HomeDirectOrder)
+                {
+                    pkgSpecs = OrderForHomeDirect(pkgSpecs);
+                    Report(progress, 1, "直装优先规划", "按 HOME 顺序排列 pkg，禁止跨 title 共享 extent");
+                }
 
                 // 构造目录树与名称池
                 var pool = new MemoryStream();
@@ -667,7 +690,7 @@ namespace NupEditor
                 }
 
                 var dirs = new List<(uint NameOff, uint NameLen, int First, int Count)>();
-                var files = new List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec)>();
+                var files = new List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec, int PkgIndex)>();
                 var children = new List<uint>();
                 var roots = new List<int>();
                 // 内存覆盖的数据源：仅用于「基础信息」页修改后的 control 文件，源文件夹本身不写入
@@ -697,9 +720,10 @@ namespace NupEditor
                     Require(read == (long)size, "源文件在压制期间变小: " + fullPath);
                 }
 
-                foreach (var spec in pkgSpecs)
+                for (int pi = 0; pi < pkgSpecs.Count; pi++)
                 {
                     Check(ct);
+                    var spec = pkgSpecs[pi];
                     string pkgDir = System.IO.Path.Combine(fullIn, spec.Rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
                     Require(Directory.Exists(pkgDir), "pkg 文件夹不存在: " + spec.Rel);
                     var tree = new Node { IsDir = true };
@@ -724,7 +748,7 @@ namespace NupEditor
                             Size = (ulong)(mem != null ? mem.Length : new FileInfo(f).Length),
                         };
                     }
-                    roots.Add(Visit(tree, "", Intern, dirs, files, children, ct));
+                    roots.Add(Visit(tree, "", Intern, dirs, files, children, pi, ct));
                     spec.MetaBytes = PackTlvs(spec.Tlvs);
                     Require(spec.MetaBytes.Length <= MaxMeta, "pkg meta 超过 32 MiB");
                 }
@@ -741,6 +765,15 @@ namespace NupEditor
                 Require(blobOff + totalRaw <= ulong.MaxValue, "归档大小超过 64 位上限");
                 CheckFreeSpace(outParent, (long)totalRaw + (long)blobOff + (32L << 20));
                 int duplicates = 0;
+                bool homeDirect = opt.HomeDirectOrder;
+                int expandedFiles = 0;
+                long expandedBytes = 0;
+                if (homeDirect)
+                {
+                    var dry = CheckHomeDirectPlan(fullIn, pkgSpecs, files);
+                    Require(dry.Ok, "直装优先规划未通过 HOME 单调预检：" + dry.Reason);
+                    Report(progress, 2, "直装优先规划", dry.Summary);
+                }
 
                 using (var outFile = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, Block))
                 {
@@ -748,6 +781,9 @@ namespace NupEditor
                     outFile.Position = (long)blobOff;
                     var seen = new Dictionary<(byte[] Sha, ulong Size), (ulong Off, ulong Stored, byte Codec)>(
                         new TupleComparer());
+                    // 直装优先：去重仅限同一 pkg 内，避免跨 title 共享同一物理块导致 HOME 目标倒退
+                    var seenPkg = new Dictionary<(int Pkg, byte[] Sha, ulong Size), (ulong Off, ulong Stored, byte Codec)>();
+                    var globalSeen = new HashSet<(byte[] Sha, ulong Size)>(new TupleComparer());
                     var prefixes = new HashSet<(ulong Size, string Fp)>();
                     long done = 0;
 
@@ -765,18 +801,26 @@ namespace NupEditor
                         {
                             fullSha = memEntry != null ? SHA256.HashData(memEntry)
                                 : FullSha(entry.FullPath, ct, bytes => Report(progress, 3 + (int)(76.0 * (done + bytes) / Math.Max(1, (long)totalRaw)), "校验重复文件", entry.FullPath));
-                            if (seen.TryGetValue((fullSha, entry.Size), out var ext))
+                            bool hit = homeDirect
+                                ? seenPkg.TryGetValue((entry.PkgIndex, fullSha, entry.Size), out var ext)
+                                : seen.TryGetValue((fullSha, entry.Size), out ext);
+                            if (hit)
                             {
-                                files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, entry.Size, ext.Off, ext.Stored, fullSha, ext.Codec);
+                                files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, entry.Size, ext.Off, ext.Stored, fullSha, ext.Codec, entry.PkgIndex);
                                 duplicates++;
                                 done += (long)entry.Size;
                                 continue;
+                            }
+                            if (homeDirect && globalSeen.Contains((fullSha, entry.Size)))
+                            {
+                                expandedFiles++;
+                                expandedBytes += (long)entry.Size;
                             }
                         }
                         prefixes.Add(fkey);
                         if (entry.Size == 0)
                         {
-                            files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, 0, 0, 0, SHA256.HashData(Array.Empty<byte>()), 0);
+                            files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, 0, 0, 0, SHA256.HashData(Array.Empty<byte>()), 0, entry.PkgIndex);
                             continue;
                         }
                         ulong start = Align((ulong)outFile.Position);
@@ -833,8 +877,10 @@ namespace NupEditor
                             }
                             stored = entry.Size;
                         }
-                        files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, entry.Size, start, stored, digest, codec);
-                        seen[(digest, entry.Size)] = (start, stored, codec);
+                        files[i] = (entry.NameOff, entry.NameLen, entry.FullPath, entry.Size, start, stored, digest, codec, entry.PkgIndex);
+                        if (homeDirect) seenPkg[(entry.PkgIndex, digest, entry.Size)] = (start, stored, codec);
+                        else seen[(digest, entry.Size)] = (start, stored, codec);
+                        globalSeen.Add((digest, entry.Size));
                         done += (long)entry.Size;
                     }
 
@@ -862,29 +908,250 @@ namespace NupEditor
                     using var check = Open(temp, ct);
                     check.Verify(progress, ct);
                 }
+                bool homeDirectVerified = false;
+                int homeBackwards = 0;
+                long homeMaxGap = 0;
+                if (homeDirect)
+                {
+                    Report(progress, 90, "直装优先复验", "检查 HOME 单调预检");
+                    var est = NupHomeOrder.Estimate(temp, ct);
+                    homeBackwards = est.OriginalBackwards;
+                    homeMaxGap = est.OriginalMaxGap;
+                    Require(est.OriginalMonotonic || est.TitleCount <= 1,
+                        $"直装优先复验失败：输出未通过 HOME 单调预检（backwards={est.OriginalBackwards}, max_gap={est.OriginalMaxGap}）");
+                    homeDirectVerified = true;
+                }
                 Check(ct);
                 File.Move(temp, fullOut);
                 temp = null;
                 Report(progress, 100, "压制完成", fullOut);
+                var lines = new List<string>
+                {
+                    "══ 压制完成 ══",
+                    $"输出文件: {fullOut}",
+                    $"大小: {new FileInfo(fullOut).Length:N0} 字节  原始总量: {totalRaw:N0} 字节",
+                    $"pkg 数: {pkgSpecs.Count}  文件数: {files.Count}  去重跳过: {duplicates}",
+                };
+                if (homeDirect)
+                {
+                    lines.Add($"重组策略（减少主机空间占用）：按 HOME 顺序排列 pkg，展开跨 title 共享 {expandedFiles} 个文件（多占 {expandedBytes:N0} 字节）");
+                    lines.Add($"HOME 单调预检 PASS（backwards={homeBackwards}, max_gap={homeMaxGap}）— SeedSwap 可直接串流安装，不走 RomFS 回退");
+                }
+                lines.Add(opt.Verify ? "全量 SHA-256 与 TOC / UUID 复验通过" : "已跳过全量复验");
+                lines.Add("OK — 已完成，源文件夹未改动");
                 return new ArchiveResult
                 {
                     OutputPath = fullOut, Size = new FileInfo(fullOut).Length, SourceSize = (long)totalRaw,
                     Packages = pkgSpecs.Count, Files = files.Count, Duplicates = duplicates,
-                    Lines = new List<string>
-                    {
-                        "══ 压制完成 ══",
-                        $"输出文件: {fullOut}",
-                        $"大小: {new FileInfo(fullOut).Length:N0} 字节  原始总量: {totalRaw:N0} 字节",
-                        $"pkg 数: {pkgSpecs.Count}  文件数: {files.Count}  去重跳过: {duplicates}",
-                        opt.Verify ? "全量 SHA-256 与 TOC / UUID 复验通过" : "已跳过全量复验",
-                        "OK — 已完成，源文件夹未改动",
-                    },
+                    HomeDirectVerified = homeDirectVerified,
+                    HomeDirectExpandedFiles = expandedFiles,
+                    HomeDirectExpandedBytes = expandedBytes,
+                    Lines = lines,
                 };
             }
             finally
             {
                 if (temp != null && File.Exists(temp)) File.Delete(temp);
             }
+        }
+
+        // 直装优先：按 SeedSwap nup_newest() 的角色与 DLC index 顺序排列 pkg，
+        // 使 base 的全部 RomFS 块先于所有 add-on 写入，且 add-on 按 HOME 目标偏移升序。
+        private static List<PkgSpec> OrderForHomeDirect(List<PkgSpec> specs)
+        {
+            var recs = specs.Select(s => new PkgRecord
+            {
+                TitleId = s.TitleId, Version = s.Version, Kind = s.Kind, Flags = s.Flags,
+            }).ToList();
+            var st = NupCore.AnalyzeMeta(recs, specs.Select(s => s.Tlvs));
+            int baseIdx = st.PrimaryIndex >= 0 ? st.PrimaryIndex : 0;
+            return specs.Select((s, i) => (Spec: s, Index: i))
+                .OrderBy(x => x.Index == baseIdx ? 0 : x.Spec.Kind == 2 ? 1 : 2)
+                .ThenBy(x => x.Spec.Kind == 2 ? (x.Spec.TitleId & 0xFFFUL) : 0UL)
+                .ThenBy(x => x.Index)
+                .Select(x => x.Spec).ToList();
+        }
+
+        // 写前纯规划预检（不读 payload）：按规划的物理写入顺序模拟 SeedSwap OrderedSink
+        // 的 HOME 目标偏移单调性检查（4 MiB 分块、空洞 ≤4096）。写后还会用 NupHomeOrder.Estimate 复验真实 TOC。
+        private static (bool Ok, string Reason, string Summary) CheckHomeDirectPlan(string folder,
+            List<PkgSpec> specs,
+            List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec, int PkgIndex)> files)
+        {
+            const ulong DataStart = 0x50;
+            const long Chunk = 4L << 20;
+            const long OrderedGap = 4096;
+            ulong titleCursor = 0;
+            ulong next = DataStart;
+            int backwards = 0;
+            long maxGap = 0;
+            var rows = new List<string>();
+            for (int pi = 0; pi < specs.Count; pi++)
+            {
+                string pkgDir = System.IO.Path.Combine(folder, specs[pi].Rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                ulong titleStart = titleCursor;
+                ulong at = 0;
+                foreach (var f in files)
+                {
+                    if (f.PkgIndex != pi || f.Size == 0) continue;
+                    if (!RelativePosix(pkgDir, f.FullPath).StartsWith("romfs/", StringComparison.Ordinal)) continue;
+                    at = Align(at);
+                    ulong dst = titleStart + DataStart + at;
+                    for (ulong p = 0; p < f.Size; p += (ulong)Chunk)
+                    {
+                        ulong d = dst + p;
+                        ulong ln = Math.Min((ulong)Chunk, f.Size - p);
+                        if (d < next) { backwards++; maxGap = Math.Max(maxGap, (long)(next - d)); }
+                        else maxGap = Math.Max(maxGap, (long)(d - next));
+                        next = Math.Max(next, d + ln);
+                    }
+                    at += f.Size;
+                }
+                titleCursor = Align(titleStart + at);
+                rows.Add($"pkg{pi}[{specs[pi].Kind}] {specs[pi].Rel}");
+            }
+            bool ok = backwards == 0 && maxGap <= OrderedGap;
+            return (ok, $"backwards={backwards}, max_gap={maxGap} (上限 {OrderedGap})",
+                $"HOME 规划顺序: {string.Join(" → ", rows)}；预检 backwards={backwards} max_gap={maxGap}");
+        }
+
+        // 压制前只读预分析：按默认压制规则（pkg 顺序 + 字典序 + 跨 pkg SHA 去重）
+        // 在内存里模拟 HOME 目标偏移与 OrderedSink 单调预检，不写出任何文件。
+        // 只读取每个文件前 64 KiB 指纹 + 重复候选的完整 SHA-256，秒级给出是否需要重组与增容上界。
+        public static HomeDirectPreview PreviewHomeDirect(string folder, PackOptions opt = null,
+            CancellationToken ct = default)
+        {
+            opt ??= new PackOptions();
+            string fullIn = System.IO.Path.GetFullPath(folder);
+            Require(Directory.Exists(fullIn), "源文件夹不存在: " + folder);
+            var specs = new List<PkgSpec>(opt.PkgSpecsOverride ?? ReadFolderPackages(fullIn));
+            var homeOrder = OrderForHomeDirect(specs);
+            var origIndex = new Dictionary<PkgSpec, int>();
+            for (int i = 0; i < specs.Count; i++) origIndex[specs[i]] = i;
+
+            const ulong DataStart = 0x50;
+            const long Chunk = 4L << 20;
+            const long OrderedGap = 4096;
+            var entries = new List<(int Pkg, string FullPath, ulong Size, byte[] Mem)>();
+            for (int pi = 0; pi < specs.Count; pi++)
+            {
+                Check(ct);
+                string romfs = System.IO.Path.Combine(fullIn, specs[pi].Rel.Replace('/', System.IO.Path.DirectorySeparatorChar), "romfs");
+                if (!Directory.Exists(romfs)) continue;
+                foreach (string f in Directory.EnumerateFiles(romfs, "*", SearchOption.AllDirectories)
+                             .OrderBy(x => x, StringComparer.Ordinal))
+                {
+                    Check(ct);
+                    byte[] mem = opt.FileOverrides != null && opt.FileOverrides.TryGetValue(f, out var b) ? b : null;
+                    ulong sz = mem != null ? (ulong)mem.Length : (ulong)new FileInfo(f).Length;
+                    entries.Add((pi, f, sz, mem));
+                }
+            }
+
+            var blockByFp = new Dictionary<(ulong Size, string Fp), int>();
+            var blockFullSha = new Dictionary<int, byte[]>();
+            var blockFirstEntry = new List<int>();
+            var blockSize = new List<ulong>();
+            var entryBlock = new int[entries.Count];
+            for (int i = 0; i < entries.Count; i++)
+            {
+                Check(ct);
+                var e = entries[i];
+                if (e.Size == 0) { entryBlock[i] = -1; continue; }
+                byte[] fp = e.Mem != null
+                    ? SHA256.HashData(e.Mem.AsSpan(0, (int)Math.Min(e.Size, (ulong)FingerprintLen)))
+                    : Fingerprint(e.FullPath, e.Size);
+                var fk = (e.Size, Convert.ToHexString(fp));
+                if (!blockByFp.TryGetValue(fk, out int bi))
+                {
+                    bi = blockSize.Count;
+                    blockByFp[fk] = bi;
+                    blockSize.Add(e.Size);
+                    blockFirstEntry.Add(i);
+                    entryBlock[i] = bi;
+                    continue; // 首次出现：暂不读全量，仅当出现同指纹候选时才补算 SHA
+                }
+                byte[] fullSha = e.Mem != null ? SHA256.HashData(e.Mem) : FullSha(e.FullPath, ct, null);
+                if (!blockFullSha.TryGetValue(bi, out var firstSha))
+                {
+                    var fe = entries[blockFirstEntry[bi]];
+                    firstSha = fe.Mem != null ? SHA256.HashData(fe.Mem) : FullSha(fe.FullPath, ct, null);
+                    blockFullSha[bi] = firstSha;
+                }
+                if (fullSha.AsSpan().SequenceEqual(firstSha)) entryBlock[i] = bi;
+                else
+                {
+                    bi = blockSize.Count;
+                    blockByFp[fk] = bi;
+                    blockSize.Add(e.Size);
+                    blockFirstEntry.Add(i);
+                    blockFullSha[bi] = fullSha;
+                    entryBlock[i] = bi;
+                }
+            }
+
+            var foffByEntry = new ulong[entries.Count];
+            var dstByEntry = new ulong[entries.Count];
+            ulong titleCursor = 0;
+            for (int oi = 0; oi < homeOrder.Count; oi++)
+            {
+                Check(ct);
+                int pi = origIndex[homeOrder[oi]];
+                var titleEntries = Enumerable.Range(0, entries.Count)
+                    .Where(i => entries[i].Pkg == pi && entryBlock[i] >= 0)
+                    .OrderBy(i => entryBlock[i]).ToList();
+                var seenBlocks = new HashSet<int>();
+                ulong at = 0;
+                foreach (int i in titleEntries)
+                {
+                    if (!seenBlocks.Add(entryBlock[i])) continue;
+                    at = Align(at);
+                    foffByEntry[i] = at;
+                    at += entries[i].Size;
+                }
+                foreach (int i in titleEntries) dstByEntry[i] = titleCursor + DataStart + foffByEntry[i];
+                titleCursor = Align(titleCursor + at);
+            }
+
+            var uses = new List<(int Block, ulong Dst, ulong Size)>();
+            for (int i = 0; i < entries.Count; i++)
+                if (entryBlock[i] >= 0) uses.Add((entryBlock[i], dstByEntry[i], entries[i].Size));
+            ulong next = DataStart;
+            int backwards = 0;
+            long maxGap = 0;
+            foreach (var u in uses.OrderBy(x => x.Block).ThenBy(x => x.Dst))
+            {
+                Check(ct);
+                for (ulong p = 0; p < u.Size; p += (ulong)Chunk)
+                {
+                    ulong d = u.Dst + p;
+                    ulong ln = Math.Min((ulong)Chunk, u.Size - p);
+                    if (d < next) { backwards++; maxGap = Math.Max(maxGap, (long)(next - d)); }
+                    else maxGap = Math.Max(maxGap, (long)(d - next));
+                    next = Math.Max(next, d + ln);
+                }
+            }
+            int sharedFiles = 0;
+            long expandUpper = 0;
+            foreach (var g in uses.GroupBy(x => x.Block))
+            {
+                int distinctDst = g.Select(x => x.Dst).Distinct().Count();
+                if (distinctDst <= 1) continue;
+                sharedFiles += g.Count() - 1;
+                expandUpper += (long)(distinctDst - 1) * (long)blockSize[g.Key];
+            }
+            bool monotonic = backwards == 0 && maxGap <= OrderedGap;
+            bool needsReorder = homeOrder.Count > 1 && !monotonic;
+            string summary = needsReorder
+                ? $"【分析】当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间；进行游戏文件重组优化后，可通过seedswap串流安装，不占用额外空间。预计重组会使游戏文件变大约 {(expandUpper >= 1_000_000_000 ? $"{expandUpper / 1e9:F2} GB" : $"{expandUpper / 1e6:F1} MB")}（按原始大小估算，实际压缩后可能略小）。"
+                : "【分析】当前游戏可通过seedswap串流安装，不需要进行游戏文件重组优化。";
+            return new HomeDirectPreview
+            {
+                NeedsReorder = needsReorder, Monotonic = monotonic, Packages = specs.Count,
+                Files = entries.Count, SharedFiles = sharedFiles, ExpandBytesUpper = expandUpper,
+                RomfsBytes = (long)entries.Sum(e => (long)e.Size),
+                Backwards = backwards, MaxGap = maxGap, Summary = summary,
+            };
         }
 
         private static byte[] PackTlvs(IEnumerable<Tlv> tlvs)
@@ -955,15 +1222,19 @@ namespace NupEditor
                 if (name == "base")
                     result.Add(new PkgSpec { Rel = "base", TitleId = defTid, Version = 0, Kind = 0 });
                 else if (name == "updates")
+                {
                     foreach (string sub in Directory.EnumerateDirectories(dir).OrderBy(x => x, StringComparer.Ordinal))
                         if (uint.TryParse(System.IO.Path.GetFileName(sub), out uint ver))
                             result.Add(new PkgSpec { Rel = "updates/" + ver, TitleId = defTid | 0x800UL, Version = ver, Kind = 1 });
+                }
                 else if (name == "dlc")
+                {
                     foreach (string tidDir in Directory.EnumerateDirectories(dir))
                         foreach (string verDir in Directory.EnumerateDirectories(tidDir))
                             if (ulong.TryParse(System.IO.Path.GetFileName(tidDir), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var tid) &&
                                 uint.TryParse(System.IO.Path.GetFileName(verDir), out uint dlcVer))
                                 result.Add(new PkgSpec { Rel = "dlc/" + System.IO.Path.GetFileName(tidDir) + "/" + dlcVer, TitleId = tid, Version = dlcVer, Kind = 2 });
+                }
             }
             foreach (var spec in result)
             {
@@ -1001,8 +1272,8 @@ namespace NupEditor
 
         private static int Visit(Node node, string name, Func<string, uint> intern,
             List<(uint, uint, int, int)> dirs,
-            List<(uint, uint, string, ulong, ulong, ulong, byte[], byte)> files,
-            List<uint> children, CancellationToken ct)
+            List<(uint, uint, string, ulong, ulong, ulong, byte[], byte, int)> files,
+            List<uint> children, int pkgIndex, CancellationToken ct)
         {
             Check(ct);
             int index = dirs.Count;
@@ -1015,13 +1286,13 @@ namespace NupEditor
                 var kv = entries[k];
                 if (kv.Value.IsDir)
                 {
-                    int sub = Visit(kv.Value, kv.Key, intern, dirs, files, children, ct);
+                    int sub = Visit(kv.Value, kv.Key, intern, dirs, files, children, pkgIndex, ct);
                     children[first + k] = (uint)sub;
                 }
                 else
                 {
                     int fi = files.Count;
-                    files.Add((intern(kv.Key), (uint)Encoding.UTF8.GetByteCount(kv.Key), kv.Value.FullPath, kv.Value.Size, 0, 0, null, 0));
+                    files.Add((intern(kv.Key), (uint)Encoding.UTF8.GetByteCount(kv.Key), kv.Value.FullPath, kv.Value.Size, 0, 0, null, 0, pkgIndex));
                     children[first + k] = FileFlag | (uint)fi;
                 }
             }
@@ -1074,7 +1345,7 @@ namespace NupEditor
 
         private static byte[] BuildToc(List<PkgSpec> specs, List<int> roots,
             List<(uint NameOff, uint NameLen, int First, int Count)> dirs,
-            List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec)> files,
+            List<(uint NameOff, uint NameLen, string FullPath, ulong Size, ulong Off, ulong Stored, byte[] Sha, byte Codec, int PkgIndex)> files,
             List<uint> children, List<(ulong Off, uint Size)> metas, uint poolOff, uint poolSize, int tocSize, string pool)
         {
             var toc = new byte[tocSize];
