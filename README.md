@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 2 NUP 格式的 Windows 桌面工具，支持按 SeedSwap 多 pkg 语义读取与回写游戏元数据，以及 NUP 解包与游戏文件夹压制。
 
-窗口标题为「NUP 管理器」，程序集与可执行文件名为 `NupEditor.exe`。
+窗口标题为「NUP 管理器 v1.03  2026-12-27」，程序集与可执行文件名为 `NupEditor.exe`。
 
 ## 功能
 
@@ -11,6 +11,7 @@
 - **本地图标副本**：联网下载并预处理为 256×256 JPEG 后，可同步保存到程序目录 `icon/`，文件名取官方英文名（冒号替换为 `-`，其余非法字符删除并防粘连补空格）。
 - **独立解包 / 压制**：按 pkg 勾选解包为 `control / exefs / romfs`，或从游戏文件夹压制 NUP；支持 raw / zstd（含多帧）/ LZ4B，逐文件 SHA-256 复验与 `.partial` 原子提交；压制时源文件夹只读，覆盖内容在内存中完成。
 - **完整性诊断与一键修复**：只读检查容器结构与摘要、S2E under 命名空间、NPDM 身份双校验、语言掩码与名称一致性，并抽查文件内容摘要；检测到 S2E under 命名空间错误时可一键输出修复后的新文件（原件不动）。
+- **游戏文件重组（v1.03）**：独立顶层页，只读估算并按 SeedSwap `OrderedSink` 的 HOME 单调顺序重排物理块，使带 DLC / Switch 2 Edition 的 NUP 可零 `romfs.bin.part` 直装、避免主机端重组占用双倍空间；另存与文件夹压制前自动预分析并询问是否重组，支持取消与失败降级告知，原件始终只读。
 
 ## 运行要求
 
@@ -26,7 +27,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-单文件版产物为 `publish-single\NupEditor.exe`（约 709 KB，需已安装 .NET 8 Desktop Runtime x64）。
+单文件版产物为 `publish-single\NupEditor.exe`（v1.03 为 790,755 B / 约 773 KB，SHA256 `b4ab14eec098e0a721f5cd68a0f149c5be9b433f3e1f418c7af79a43ddcf5dfb`；需已安装 .NET 8 Desktop Runtime x64）。
 
 ## 测试
 
@@ -35,11 +36,11 @@ dotnet build NupCoreTest/NupCoreTest.csproj -c Release
 dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- test-ui-mode
 ```
 
-`NupCoreTest` 包含 UI 布局、图标命名、Title ID 派生、GB 商店标题过滤、元数据读写、出版社、归档压制/解包、S2E 包归属校验、完整性诊断与修复、文件夹元数据等 12 项回归测试；另可用 `test-diagnose-file <nup>` 对任意文件做只读诊断。
+`NupCoreTest` 包含 UI 布局与四页结构、图标命名、Title ID 派生、GB 商店标题过滤、元数据读写、出版社、归档压制/解包、S2E 包归属校验、完整性诊断与修复、文件夹元数据、长标题 TLV 0004、packed NACP、TLV 0000 NPDM 规范化等 13 项核心回归，以及 `test-pack-homedirect-synth`（重组压制与另存串联）、`test-homeorder-estimate` / `test-homeorder-apply` 等专项模式；另可用 `test-diagnose-file <nup>` 对任意文件做只读诊断。
 
 ## 文档
 
-- [用户使用说明.md](用户使用说明.md)：面向最终用户的操作步骤与常见问题。
+- [用户使用说明.md](用户使用说明.md) / [用户使用说明.docx](用户使用说明.docx)：面向最终用户的操作步骤与常见问题。
 - [使用说明.md](使用说明.md)：功能变更记录与实现/验证说明。
 
 ## 目录结构
@@ -50,6 +51,7 @@ dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- tes
 | `NupCore.cs` | NUP 元数据解析、角色判定、NACP/TLV 构造与回写 |
 | `NupArchive.cs` | NUP 容器读取、解包、压制与校验 |
 | `NupDiagnostics.cs` | 只读完整性诊断与 S2E under 命名空间修复 |
+| `NupHomeOrder.cs` | HOME 单调顺序只读估算与 copy-on-write 重组复验 |
 | `TitleIdLookup.cs` | 官方 eShop 查询、候选接口与页面解析 |
 | `IconProcessor.cs` | 图标下载与 256×256 JPEG 预处理 |
 | `Program.cs` | 程序入口 |
