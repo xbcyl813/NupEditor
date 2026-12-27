@@ -1526,19 +1526,22 @@ public partial class Form1 : Form
     {
         var nacp = r.Nacp;
         uint mask = nacp != null ? NupCore.U32(nacp, 0x302C) : 0;
+        var titles = nacp != null ? NupCore.ReadNacpTitles(nacp) : null;
         baselineLangMask = mask;
         for (int i = 0; i < 16; i++)
         {
             dgvLangs.Rows[i].Cells[0].Value = NupCore.LangNames[i];
             dgvLangs.Rows[i].Cells[1].Value = (mask & (1u << i)) != 0;
-            dgvLangs.Rows[i].Cells[2].Value = nacp != null ? NupCore.CStr(nacp, i * 0x300, 0x200) : "";
+            dgvLangs.Rows[i].Cells[2].Value = titles != null ? titles[i, 0] : "";
             dgvLangs.Rows[i].Cells[3].Value = "";
-            dgvLangs.Rows[i].Cells[4].Value = nacp != null ? NupCore.CStr(nacp, i * 0x300 + 0x200, 0x100) : "";
+            dgvLangs.Rows[i].Cells[4].Value = titles != null ? titles[i, 1] : "";
             dgvLangs.Rows[i].Cells[5].Value = "";
         }
         langLoaded = true;
+        string fmt = nacp != null && nacp[NupCore.NacpTitlesFormat] == 1
+            ? (NupCore.IsPackedNacp(nacp) ? "压缩标题表" : "压缩标题表损坏，应用时将转为明文修复") : "明文标题表";
         Log(nacp != null
-            ? $"已读入 16 语言槽（来源 {r.NacpSource}）；掩码 0x{mask:X4}"
+            ? $"已读入 16 语言槽（来源 {r.NacpSource}，{fmt}）；掩码 0x{mask:X4}"
             : "全部 pkg 均无有效 NACP，语言槽当前值留空；可从下方「按 Title ID 查询」或手工填写");
     }
 

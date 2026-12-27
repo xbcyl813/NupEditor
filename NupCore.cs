@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -286,16 +287,18 @@ namespace NupEditor
             var lines = new List<string>();
             if (nacp == null || nacp.Length < 0x3070) { lines.Add("(无 NACP)"); return lines; }
             lines.Add($"显示版本: {CStr(nacp, 0x3060, 0x10)}");
-            lines.Add($"发行商[0]: {CStr(nacp, 0x200, 0x100)}");
+            var titles = ReadNacpTitles(nacp);
+            lines.Add($"标题格式: {(nacp[NacpTitlesFormat] == 1 ? (IsPackedNacp(nacp) ? "packed(zlib)" : "packed 损坏") : "plain")}");
+            lines.Add($"发行商[0]: {titles[0, 1]}");
             if (nacp.Length >= 0x3080)
             {
                 lines.Add($"启动选用户={nacp[0x3025]} 录像={nacp[0x3035]} 数据确认={nacp[0x3036]} 语言掩码=0x{U32(nacp, 0x302C):X4}");
                 lines.Add($"presence=0x{U64(nacp, 0x3038):X16} addon_base=0x{U64(nacp, 0x3070):X16} save_owner=0x{U64(nacp, 0x3078):X16}");
             }
             int shown = 0;
-            for (int i = 0; i < 16 && shown < 4; i++)
+            for (int i = 0; i < NacpPlainTitles && shown < 4; i++)
             {
-                string name = CStr(nacp, i * 0x300, 0x200);
+                string name = titles[i, 0];
                 if (!string.IsNullOrEmpty(name)) { lines.Add($"名字[{i}]: {name}"); shown++; }
             }
             return lines;
@@ -345,17 +348,19 @@ namespace NupEditor
             if (donor != null && donor.Length == NACP_SIZE)
                 Array.Copy(donor, b, NACP_SIZE); // keep ratings / saves / flags from donor
 
-            // name(0x200) + publisher(0x100) per language entry, 16 entries.
-            // null = 不改动（保留 donor 原有 16 语言名/发行商），避免只改图标/版本时把名字抹掉。
-            byte[] nameBytes = name != null ? Encoding.UTF8.GetBytes(name) : null;
-            byte[] pubBytes = publisher != null ? Encoding.UTF8.GetBytes(publisher) : null;
-            if (nameBytes != null && nameBytes.Length >= 0x200) throw new InvalidDataException("游戏名过长（上限 511 字节 UTF-8）");
-            if (pubBytes != null && pubBytes.Length >= 0x100) throw new InvalidDataException("发行商过长（上限 255 字节 UTF-8）");
-            for (int i = 0; i < 16; i++)
+            // 标题表可能是 packed（0x3215=1，raw deflate 压缩 32 槽）或明文（16 槽）。
+            // null = 不改动（保留 donor 原有名字/发行商），避免只改图标/版本时把名字抹掉。
+            bool packed = IsPackedNacp(donor);
+            var titles = ReadNacpTitles(donor);
+            int slots = packed ? NacpPackedTitles : NacpPlainTitles;
+            if (name != null && Encoding.UTF8.GetByteCount(name) >= 0x200)
+                throw new InvalidDataException("游戏名过长（上限 511 字节 UTF-8）");
+            if (publisher != null && Encoding.UTF8.GetByteCount(publisher) >= 0x100)
+                throw new InvalidDataException("发行商过长（上限 255 字节 UTF-8）");
+            for (int i = 0; i < slots; i++)
             {
-                int e = i * 0x300;
-                if (nameBytes != null) { Array.Clear(b, e, 0x200); nameBytes.CopyTo(b, e); }
-                if (pubBytes != null) { Array.Clear(b, e + 0x200, 0x100); pubBytes.CopyTo(b, e + 0x200); }
+                if (name != null) titles[i, 0] = name;
+                if (publisher != null) titles[i, 1] = publisher;
             }
 
             // verified-safe defaults (from nacp_tool.py synth + real NACP samples)
@@ -368,11 +373,7 @@ namespace NupEditor
                 // 避免 16 位全开但多数槽为空（HOME 空白/回退异常，见 skill §2 D / §7 #20）
                 uint mask = 0;
                 for (int i = 0; i < 16; i++)
-                {
-                    int e = i * 0x300;
-                    for (int k = 0; k < 0x200; k++)
-                        if (b[e + k] != 0) { mask |= 1u << i; break; }
-                }
+                    if (!string.IsNullOrEmpty(titles[i, 0])) mask |= 1u << i;
                 PutU32(b, 0x302C, mask);
                 // presence / save owner filled by caller via program id below
             }
@@ -383,6 +384,8 @@ namespace NupEditor
                 Array.Clear(b, 0x3060, 0x10);
                 dv.CopyTo(b, 0x3060);
             }
+            if (!WriteNacpTitles(b, titles, packed))
+                throw new InvalidDataException("NACP 标题表写入失败（名称或发行商过长）");
             return b;
         }
 
@@ -510,6 +513,9 @@ namespace NupEditor
         public static byte[] ApplyMetaOptions(List<Tlv> tlvs, WriteOptions opt, byte[] donorNacp, string version, ulong pid)
         {
             byte[] nacp = BuildNacp(opt?.NewName, null, version, donorNacp);
+            bool packed = IsPackedNacp(donorNacp);
+            var titles = ReadNacpTitles(nacp);
+            int slots = packed ? NacpPackedTitles : NacpPlainTitles;
             // identity fields when no donor
             if (donorNacp == null)
             {
@@ -530,14 +536,12 @@ namespace NupEditor
             // Per-language names override the uniform name first.
             if (opt?.LangNames != null)
             {
-                for (int i = 0; i < 16 && i < opt.LangNames.Length; i++)
+                for (int i = 0; i < 16 && i < slots && i < opt.LangNames.Length; i++)
                 {
                     if (opt.LangNames[i] == null) continue;
-                    byte[] nb = Encoding.UTF8.GetBytes(opt.LangNames[i]);
-                    if (nb.Length >= 0x200) throw new InvalidDataException($"语言 {i} 名字过长（上限 511 字节）");
-                    int e = i * 0x300;
-                    Array.Clear(nacp, e, 0x200);
-                    nb.CopyTo(nacp, e);
+                    if (Encoding.UTF8.GetByteCount(opt.LangNames[i]) >= 0x200)
+                        throw new InvalidDataException($"语言 {i} 名字过长（上限 511 字节）");
+                    titles[i, 0] = opt.LangNames[i];
                 }
             }
 
@@ -545,39 +549,24 @@ namespace NupEditor
             // 避免 16 行全填同一个厂商（与「勾选支持的语言必须有名、厂商可留空」一致）。
             if (opt?.NewPublisher != null || opt?.NewName != null || opt?.LangNames != null)
             {
-                byte[] uniformPub = opt?.NewPublisher != null ? Encoding.UTF8.GetBytes(opt.NewPublisher) : null;
-                if (uniformPub != null && uniformPub.Length >= 0x100)
+                if (opt?.NewPublisher != null && Encoding.UTF8.GetByteCount(opt.NewPublisher) >= 0x100)
                     throw new InvalidDataException("发行商过长（上限 255 字节 UTF-8）");
-                for (int i = 0; i < 16; i++)
+                for (int i = 0; i < slots; i++)
                 {
-                    int e = i * 0x300;
-                    bool hasName = false;
-                    for (int k = 0; k < 0x200; k++)
-                        if (nacp[e + k] != 0) { hasName = true; break; }
-                    if (!hasName)
-                    {
-                        Array.Clear(nacp, e + 0x200, 0x100);
-                        continue;
-                    }
-                    if (uniformPub != null)
-                    {
-                        Array.Clear(nacp, e + 0x200, 0x100);
-                        uniformPub.CopyTo(nacp, e + 0x200);
-                    }
+                    if (string.IsNullOrEmpty(titles[i, 0])) { titles[i, 1] = ""; continue; }
+                    if (opt?.NewPublisher != null) titles[i, 1] = opt.NewPublisher;
                 }
             }
 
             // Per-language publisher overrides last.
             if (opt?.LangPublishers != null)
             {
-                for (int i = 0; i < 16 && i < opt.LangPublishers.Length; i++)
+                for (int i = 0; i < 16 && i < slots && i < opt.LangPublishers.Length; i++)
                 {
                     if (opt.LangPublishers[i] == null) continue;
-                    byte[] pb = Encoding.UTF8.GetBytes(opt.LangPublishers[i]);
-                    if (pb.Length >= 0x100) throw new InvalidDataException($"语言 {i} 发行商过长（上限 255 字节）");
-                    int e = i * 0x300;
-                    Array.Clear(nacp, e + 0x200, 0x100);
-                    pb.CopyTo(nacp, e + 0x200);
+                    if (Encoding.UTF8.GetByteCount(opt.LangPublishers[i]) >= 0x100)
+                        throw new InvalidDataException($"语言 {i} 发行商过长（上限 255 字节）");
+                    titles[i, 1] = opt.LangPublishers[i];
                 }
             }
 
@@ -592,6 +581,9 @@ namespace NupEditor
                     SetFieldString(nacp, def, kv.Value);
                 }
             }
+
+            if (!WriteNacpTitles(nacp, titles, packed))
+                throw new InvalidDataException("NACP 标题表写入失败（名称或发行商过长）");
 
             SetTlv(tlvs, 0x0002, nacp);
             SetTlv(tlvs, 0x0004, Encoding.UTF8.GetBytes(version));
@@ -611,7 +603,7 @@ namespace NupEditor
                     foreach (int slot in LanguagePreference)
                         if (slot < opt.LangNames.Length && !string.IsNullOrEmpty(opt.LangNames[slot]))
                         { uniform = opt.LangNames[slot]; break; }
-                if (string.IsNullOrEmpty(uniform)) uniform = CStr(nacp, 0, 0x200).Trim();
+                if (string.IsNullOrEmpty(uniform)) uniform = titles[0, 0].Trim();
                 if (!string.IsNullOrEmpty(uniform)) SetTlv(tlvs, 0x0005, Encoding.UTF8.GetBytes(uniform));
 
                 var locNames = tlvs.FirstOrDefault(t => t.Type == 0x0009);
@@ -623,7 +615,7 @@ namespace NupEditor
                     {
                         int slot = LocalizedSlot(e.Tag);
                         if (slot < 0 || slot >= 16) continue;
-                        string n = CStr(nacp, slot * 0x300, 0x200).Trim();
+                        string n = titles[slot, 0].Trim();
                         if (!string.IsNullOrEmpty(n)) { e.Value = Encoding.UTF8.GetBytes(n); changed = true; }
                     }
                     if (changed) locNames.Payload = PackLocalized(entries);
@@ -931,6 +923,97 @@ namespace NupEditor
             return false;
         }
 
+        // NACP 标题表布局（对照 SeedSwap pkg.h / pkg.c / nupkg.c）：
+        // 0x3215 = 0（或 >1）：0x0000 起 16 槽明文，每槽 name(0x200)+publisher(0x100)。
+        // 0x3215 = 1：0x0000-1 = raw deflate 压缩长度，0x0002 起为压缩的 32 槽标题表；
+        //             压缩区上限 0x3000-2，故 0x3000 起的掩码/版本等固定字段位置不变。
+        public const int NacpSize = 0x4000;
+        public const int NacpTitlesFormat = 0x3215;
+        public const int NacpPlainTitles = 16;
+        public const int NacpPackedTitles = 32;
+        private const int NacpTitleEntry = 0x300;
+        private const int NacpTitleArea = NacpPlainTitles * NacpTitleEntry; // 0x3000
+
+        private static byte[] DecompressTitles(byte[] nacp)
+        {
+            if (nacp == null || nacp.Length < NacpSize || nacp[NacpTitlesFormat] != 1) return null;
+            int clen = nacp[0] | (nacp[1] << 8);
+            if (clen <= 0 || clen > NacpTitleArea - 2) return null;
+            try
+            {
+                using var src = new MemoryStream(nacp, 2, clen, false);
+                using var z = new DeflateStream(src, CompressionMode.Decompress);
+                using var dst = new MemoryStream();
+                z.CopyTo(dst);
+                byte[] raw = dst.ToArray();
+                return raw.Length > 0 && raw.Length % NacpTitleEntry == 0 ? raw : null;
+            }
+            catch { return null; }
+        }
+
+        // packed 标题表能否合法解压；合法时应保留 packed 格式写回，否则会被明文覆写毁掉
+        public static bool IsPackedNacp(byte[] nacp) => DecompressTitles(nacp) != null;
+
+        // 统一按「槽位, 0=名字 / 1=发行商」读出标题表，屏蔽 packed / plain 差异。
+        // 若 0x3215=1 但压缩流损坏（曾被按明文误写），退回明文区读取，供规范化修复。
+        public static string[,] ReadNacpTitles(byte[] nacp)
+        {
+            var res = new string[NacpPackedTitles, 2];
+            if (nacp == null || nacp.Length < NacpSize) return res;
+            byte[] area;
+            if (nacp[NacpTitlesFormat] == 1)
+                area = DecompressTitles(nacp) ?? nacp.Take(NacpTitleArea).ToArray();
+            else
+                area = nacp.Take(NacpTitleArea).ToArray();
+            int count = Math.Min(NacpPackedTitles, area.Length / NacpTitleEntry);
+            for (int i = 0; i < count; i++)
+            {
+                int e = i * NacpTitleEntry;
+                string n = CStr(area, e, 0x200).Trim();
+                string p = CStr(area, e + 0x200, 0x100).Trim();
+                res[i, 0] = IsReadableText(n) ? n : "";
+                res[i, 1] = IsReadableText(p) ? p : "";
+            }
+            return res;
+        }
+
+        // 将标题表写回 NACP，保持原 packed/plain 格式；损坏的 packed 会被降级为 plain（fmt=0）以恢复可读。
+        public static bool WriteNacpTitles(byte[] nacp, string[,] titles, bool packed)
+        {
+            if (nacp == null || nacp.Length < NacpSize || titles == null) return false;
+            int slots = packed ? NacpPackedTitles : NacpPlainTitles;
+            var raw = new byte[slots * NacpTitleEntry];
+            for (int i = 0; i < slots; i++)
+            {
+                string n = titles[i, 0] ?? "", p = titles[i, 1] ?? "";
+                byte[] nb = Encoding.UTF8.GetBytes(n), pb = Encoding.UTF8.GetBytes(p);
+                if (nb.Length >= 0x200 || pb.Length >= 0x100) return false;
+                int e = i * NacpTitleEntry;
+                nb.CopyTo(raw, e);
+                pb.CopyTo(raw, e + 0x200);
+            }
+            Array.Clear(nacp, 0, NacpTitleArea);
+            if (!packed)
+            {
+                raw.CopyTo(nacp, 0);
+                nacp[NacpTitlesFormat] = 0;
+                return true;
+            }
+            byte[] comp;
+            using (var ms = new MemoryStream())
+            {
+                using (var z = new DeflateStream(ms, CompressionLevel.Optimal, true))
+                    z.Write(raw, 0, raw.Length);
+                comp = ms.ToArray();
+            }
+            if (comp.Length + 2 > NacpTitleArea) return false;
+            comp.CopyTo(nacp, 2);
+            nacp[0] = (byte)(comp.Length & 0xFF);
+            nacp[1] = (byte)((comp.Length >> 8) & 0xFF);
+            nacp[NacpTitlesFormat] = 1;
+            return true;
+        }
+
         // TLV 0009/0010 的本地化条目流：u8 tag_len + tag + u32 size + value ...
         public static List<LocalizedEntry> ParseLocalized(byte[] d)
         {
@@ -991,8 +1074,8 @@ namespace NupEditor
         public static bool IsValidDisplayVersion(string s) =>
             !string.IsNullOrWhiteSpace(s) && !s.Contains('\0') && Encoding.UTF8.GetByteCount(s) < 0x10;
 
-        // 加密/混淆的 NACP 名称槽按 UTF-8 解码会出现控制字符或 U+FFFD，不能当可读文本展示/沿用。
-        private static bool IsReadableText(string s) =>
+        // 压缩流/乱码区按 UTF-8 解码会出现控制字符或 U+FFFD，不能当可读文本展示/沿用。
+        public static bool IsReadableText(string s) =>
             !string.IsNullOrWhiteSpace(s) && s.IndexOf('\uFFFD') < 0 && !s.Any(char.IsControl);
 
         // 只读分析全部 pkg 的结构与角色（对应 SeedSwap nup.c:406-480）
@@ -1155,12 +1238,13 @@ namespace NupEditor
                 if (st.Pkgs[i].Nacp != null) { r.Nacp = st.Pkgs[i].Nacp; r.NacpPkgIndex = i; break; }
             r.NacpSource = r.Nacp != null ? $"pkg{r.NacpPkgIndex} TLV0002" : "全部 pkg 均无有效 TLV0002";
 
-            // 游戏名：有效 NACP 可读名称优先（加密槽跳过）；否则 0009 本地化名；否则 0005
-            if (r.Nacp != null)
+            // 游戏名：有效 NACP 可读名称优先（按 packed/plain 正确解码，乱码槽跳过）；否则 0009 → 0005
+            var nacpTitles = r.Nacp != null ? ReadNacpTitles(r.Nacp) : null;
+            if (nacpTitles != null)
             {
                 foreach (int slot in LanguagePreference)
                 {
-                    string s = CStr(r.Nacp, slot * 0x300, 0x200).Trim();
+                    string s = nacpTitles[slot, 0];
                     if (IsReadableText(s))
                     {
                         r.Name = s; r.NameSlot = slot;
@@ -1179,12 +1263,12 @@ namespace NupEditor
                     if (IsReadableText(st.Pkgs[i].NameText)) { r.Name = st.Pkgs[i].NameText; r.NameSource = $"pkg{i} TLV0005"; break; }
                 }
             }
-            // 发行商：NACP 对应槽 → 英文槽 → TLV 0006（同样跳过加密乱码）
-            if (r.Nacp != null)
+            // 发行商：NACP 对应槽 → 英文槽 → TLV 0006（同样跳过乱码）
+            if (nacpTitles != null)
             {
                 int slot = r.NameSlot >= 0 ? r.NameSlot : 0;
-                string pub = CStr(r.Nacp, slot * 0x300 + 0x200, 0x100).Trim();
-                if (!IsReadableText(pub) && r.NameSlot != 0) pub = CStr(r.Nacp, 0x200, 0x100).Trim();
+                string pub = nacpTitles[slot, 1];
+                if (!IsReadableText(pub) && r.NameSlot != 0) pub = nacpTitles[0, 1];
                 if (IsReadableText(pub)) { r.Publisher = pub; r.PublisherSource = $"pkg{r.NacpPkgIndex} TLV0002 publisher[{slot}]"; }
             }
             if (string.IsNullOrEmpty(r.Publisher))

@@ -78,7 +78,8 @@ class Program
     }
 
         // 复刻《Super Mario Bros. Wonder Switch 2 Edition》异常包特征：
-        // TLV 0004 误填 80 字节完整标题，NACP 名称槽为加密乱码，真实版本在 NACP 0x3060。
+        // TLV 0004 误填 80 字节完整标题，NACP 0x0000 起为压缩标题表（按明文读即乱码），
+        // 真实版本在 NACP 0x3060。
         static void BuildLongVersionNup(string path)
         {
             string title = "Super Mario Bros. Wonder – Nintendo Switch 2 Edition + Meetup in Bellabel Park";
@@ -1289,6 +1290,126 @@ class Program
                 Console.WriteLine("写入结果:\n" + res.Summary);
                 Console.WriteLine("源样本校验(未变): " + NupCore.Inspect(tmp).TocShaOk);
                 Console.WriteLine($"输出: {dst}");
+                return 0;
+            }
+
+        // 构造 packed NACP（0x3215=1，raw deflate 32 槽标题表）的单 pkg 样本；
+        // broken=true 模拟「压缩标志仍为 1，但标题区被明文覆盖」的损坏包。
+        static void BuildPackedNacpNup(string path, bool broken)
+        {
+            string title = "Super Mario Bros. Wonder – Nintendo Switch 2 Edition + Meetup in Bellabel Park";
+            byte[] titleBytes = System.Text.Encoding.UTF8.GetBytes(title);
+            var nacp = new byte[0x4000];
+            var titles = new string[NupCore.NacpPackedTitles, 2];
+            titles[0, 0] = "Super Mario Bros.™ Wonder"; titles[0, 1] = "Nintendo";
+            titles[1, 0] = "Super Mario Bros. Wonder"; titles[1, 1] = "Nintendo";
+            if (!NupCore.WriteNacpTitles(nacp, titles, !broken))
+                throw new Exception("构造 packed NACP 失败");
+            if (broken) nacp[NupCore.NacpTitlesFormat] = 1;
+            nacp[0x3025] = 1;
+            BitConverter.GetBytes(0xFFFFu).CopyTo(nacp, 0x302C);
+            System.Text.Encoding.ASCII.GetBytes("1.2.1").CopyTo(nacp, 0x3060);
+
+            byte[] jpeg = { 0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46,
+                0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xFF, 0xD9 };
+            var meta = new byte[(8 + nacp.Length) + (8 + jpeg.Length) + (8 + titleBytes.Length) * 2];
+            int mo = 0;
+            Tlv(meta, 0x0002, nacp, ref mo);
+            Tlv(meta, 0x0003, jpeg, ref mo);
+            Tlv(meta, 0x0004, titleBytes, ref mo);
+            Tlv(meta, 0x0005, titleBytes, ref mo);
+
+            var toc = new byte[0x30 + 0x40];
+            System.Text.Encoding.ASCII.GetBytes("TOC\x01").CopyTo(toc, 0);
+            BitConverter.GetBytes(1u).CopyTo(toc, 4);
+            BitConverter.GetBytes(0u).CopyTo(toc, 8);
+            BitConverter.GetBytes(0ul).CopyTo(toc, 0x10);
+            BitConverter.GetBytes((ulong)toc.Length).CopyTo(toc, 0x18);
+            BitConverter.GetBytes(1ul).CopyTo(toc, 0x20);
+            ulong tocOff = 0x80;
+            ulong metaOff = (tocOff + (ulong)toc.Length + 15) / 16 * 16;
+            ulong fileSize = metaOff + (ulong)meta.Length;
+            int r = 0x30;
+            BitConverter.GetBytes(0x040015100B514001ul).CopyTo(toc, r);
+            BitConverter.GetBytes(0u).CopyTo(toc, r + 0x08);
+            BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(toc, r + 0x0C);
+            BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(toc, r + 0x10);
+            BitConverter.GetBytes(0u).CopyTo(toc, r + 0x14);
+            toc[r + 0x18] = 0;
+            BitConverter.GetBytes(metaOff).CopyTo(toc, r + 0x20);
+            BitConverter.GetBytes((uint)meta.Length).CopyTo(toc, r + 0x28);
+            var sb = new byte[0x80];
+            System.Text.Encoding.ASCII.GetBytes("NUP\x01").CopyTo(sb, 0);
+            BitConverter.GetBytes(tocOff).CopyTo(sb, 0x08);
+            BitConverter.GetBytes((ulong)toc.Length).CopyTo(sb, 0x10);
+            using (var shaTmp = SHA256.Create())
+                shaTmp.ComputeHash(toc).CopyTo(sb, 0x18);
+            BitConverter.GetBytes(metaOff).CopyTo(sb, 0x38);
+            BitConverter.GetBytes(fileSize).CopyTo(sb, 0x40);
+            BitConverter.GetBytes(1u).CopyTo(sb, 0x48);
+            using (var s = SHA256.Create())
+            {
+                var u = new byte[13];
+                BitConverter.GetBytes(0x040015100B514001ul).CopyTo(u, 0);
+                Array.Copy(s.ComputeHash(u), 0, sb, 0x50, 16);
+            }
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+            fs.Write(sb);
+            fs.Write(toc);
+            fs.Write(new byte[metaOff - tocOff - (ulong)toc.Length]);
+            fs.Write(meta);
+        }
+
+            if (args.Length >= 1 && args[0] == "test-packed-nacp")
+            {
+                foreach (bool broken in new[] { false, true })
+                {
+                    string tag = broken ? "broken" : "packed";
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup_" + tag + "_nacp_test.nup");
+                    string dst = Path.Combine(Path.GetTempPath(), "nup_" + tag + "_nacp_test_edited.nup");
+                    if (File.Exists(dst)) File.Delete(dst);
+                    BuildPackedNacpNup(tmp, broken);
+                    byte[] srcSha = SHA256.HashData(File.ReadAllBytes(tmp));
+                    var info = NupCore.Inspect(tmp);
+                    if (!info.TocShaOk || !info.SizeOk) throw new Exception(tag + " 样本容器校验失败");
+                    var srcNacp = NupCore.ReadTlvs(tmp, info.Pkgs[0]).First(t => t.Type == 0x0002).Payload;
+                    if (srcNacp[NupCore.NacpTitlesFormat] != 1)
+                        throw new Exception(tag + " 样本 0x3215 应为 1");
+                    if (NupCore.IsPackedNacp(srcNacp) != !broken)
+                        throw new Exception(tag + " 样本 packed 判定不符");
+                    var r = NupCore.Resolve(NupCore.Analyze(info, tmp));
+                    if (!r.Name.Contains("Super Mario Bros."))
+                        throw new Exception(tag + " 应正确读出名称，实际 '" + r.Name + "'");
+                    if (r.DisplayVersion != "1.2.1")
+                        throw new Exception(tag + " 版本应为 1.2.1，实际 '" + r.DisplayVersion + "'");
+
+                    var opt = new NupCore.WriteOptions { NewName = "超级马力欧兄弟 惊奇" };
+                    NupCore.WriteNewFile(tmp, dst, 0, opt, null);
+                    var dstTlvs = NupCore.ReadTlvs(dst, NupCore.Inspect(dst).Pkgs[0]);
+                    var nacp = dstTlvs.First(t => t.Type == 0x0002).Payload;
+                    var titles = NupCore.ReadNacpTitles(nacp);
+                    if (titles[0, 0] != "超级马力欧兄弟 惊奇" || titles[1, 0] != "超级马力欧兄弟 惊奇")
+                        throw new Exception(tag + " 写入后名称不正确: " + titles[0, 0]);
+                    if (titles[0, 1] != "Nintendo")
+                        throw new Exception(tag + " 写入后发行商丢失: '" + titles[0, 1] + "'");
+                    if (NupCore.CStr(nacp, 0x3060, 0x10).Trim() != "1.2.1")
+                        throw new Exception(tag + " 写入后版本应保留 1.2.1");
+                    if (!NupCore.IsValidJpeg(dstTlvs.First(t => t.Type == 0x0003).Payload))
+                        throw new Exception(tag + " 图标丢失");
+                    if (broken)
+                    {
+                        if (nacp[NupCore.NacpTitlesFormat] != 0)
+                            throw new Exception("损坏的 packed 应自动降级为明文（0x3215=0）");
+                    }
+                    else
+                    {
+                        if (nacp[NupCore.NacpTitlesFormat] != 1 || !NupCore.IsPackedNacp(nacp))
+                            throw new Exception("合法 packed 应保持压缩格式且解压有效");
+                    }
+                    if (!SHA256.HashData(File.ReadAllBytes(tmp)).SequenceEqual(srcSha))
+                        throw new Exception(tag + " 源文件被改动");
+                    Console.WriteLine($"PASS: {tag} NACP 标题表读写正确（损坏包自动降级修复、合法 packed 保持格式）");
+                }
                 return 0;
             }
 

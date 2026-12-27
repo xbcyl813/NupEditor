@@ -308,20 +308,23 @@ namespace NupEditor
             }
             byte[] nacp = resolved.Nacp;
             uint mask = NupCore.U32(nacp, 0x302C);
+            bool packedBroken = nacp[NupCore.NacpTitlesFormat] == 1 && !NupCore.IsPackedNacp(nacp);
+            if (packedBroken)
+                Add(r, DiagLevel.Fail, "NACP 标题表",
+                    "0x3215=1 声明压缩标题表，但 0x0002 起的 zlib 流已损坏（HOME 会无图标/名称回退为版本号）",
+                    "用新版 NupEditor 打开此 NUP 并点「应用」，另存为新文件即可自动将标题表转成明文格式并恢复 HOME 显示；诊断页只读，不会自动改写文件");
+            var titles = NupCore.ReadNacpTitles(nacp);
             var declaredNoName = new List<string>();
             var namedNotDeclared = new List<string>();
             for (int i = 0; i < 16; i++)
             {
                 bool declared = (mask & (1u << i)) != 0;
-                bool hasName = false;
-                int e = i * 0x300;
-                for (int k = 0; k < 0x200 && e + k < nacp.Length; k++)
-                    if (nacp[e + k] != 0) { hasName = true; break; }
+                bool hasName = !string.IsNullOrEmpty(titles[i, 0]);
                 string tag = NupCore.LangNames[i].Split(' ')[0];
                 if (declared && !hasName) declaredNoName.Add(tag);
                 if (!declared && hasName) namedNotDeclared.Add(tag);
             }
-            Add(r, DiagLevel.Info, "语言掩码", $"0x302C = 0x{mask:X4}；中文位 zh-TW(13)={((mask & (1u << 13)) != 0 ? "开" : "关")}、zh-CN(14)={((mask & (1u << 14)) != 0 ? "开" : "关")}");
+            Add(r, DiagLevel.Info, "语言掩码", $"0x302C = 0x{mask:X4}（标题表 {(nacp[NupCore.NacpTitlesFormat] == 1 ? (packedBroken ? "packed 损坏" : "packed") : "plain")}）；中文位 zh-TW(13)={((mask & (1u << 13)) != 0 ? "开" : "关")}、zh-CN(14)={((mask & (1u << 14)) != 0 ? "开" : "关")}");
 
             if (declaredNoName.Count == 0 && namedNotDeclared.Count == 0)
                 Add(r, DiagLevel.Ok, "语言掩码", "16 槽名称与支持语言位完全一致");
