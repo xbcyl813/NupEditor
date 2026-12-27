@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 2 NUP 格式的 Windows 桌面工具，支持按 SeedSwap 多 pkg 语义读取与回写游戏元数据，以及 NUP 解包与游戏文件夹压制。
 
-窗口标题为「NUP 管理器 v1.03  2026-12-27」，程序集与可执行文件名为 `NupEditor.exe`。
+窗口标题为「NUP 管理器 v1.0.3  2026-12-27」，程序集与可执行文件名为 `NupEditor.exe`。
 
 ## 功能
 
@@ -11,7 +11,7 @@
 - **本地图标副本**：联网下载并预处理为 256×256 JPEG 后，可同步保存到程序目录 `icon/`，文件名取官方英文名（冒号替换为 `-`，其余非法字符删除并防粘连补空格）。
 - **独立解包 / 压制**：按 pkg 勾选解包为 `control / exefs / romfs`，或从游戏文件夹压制 NUP；支持 raw / zstd（含多帧）/ LZ4B，逐文件 SHA-256 复验与 `.partial` 原子提交；压制时源文件夹只读，覆盖内容在内存中完成。
 - **完整性诊断与一键修复**：只读检查容器结构与摘要、S2E under 命名空间、NPDM 身份双校验、语言掩码与名称一致性，并抽查文件内容摘要；检测到 S2E under 命名空间错误时可一键输出修复后的新文件（原件不动）。
-- **游戏文件重组（v1.03）**：独立顶层页，只读估算并按 SeedSwap `OrderedSink` 的 HOME 单调顺序重排物理块，使带 DLC / Switch 2 Edition 的 NUP 可零 `romfs.bin.part` 直装、避免主机端重组占用双倍空间；另存与文件夹压制前自动预分析并询问是否重组，支持取消与失败降级告知，原件始终只读。
+- **游戏文件重组（v1.03 引入）**：独立顶层页，只读估算并按 SeedSwap `OrderedSink` 的 HOME 单调顺序重排物理块，使带 DLC / Switch 2 Edition 的 NUP 可零 `romfs.bin.part` 直装、避免主机端重组占用双倍空间；另存与文件夹压制前自动预分析并询问是否重组，支持取消与失败降级告知，原件始终只读。
 
 ## 运行要求
 
@@ -27,7 +27,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-单文件版产物为 `publish-single\NupEditor.exe`（v1.03 为 790,755 B / 约 773 KB，SHA256 `b4ab14eec098e0a721f5cd68a0f149c5be9b433f3e1f418c7af79a43ddcf5dfb`；需已安装 .NET 8 Desktop Runtime x64）。
+单文件版产物为 `publish-single\NupEditor.exe`（v1.0.3 为 790,757 B / 约 772 KB，SHA256 `78b5e4126f9d0f4034c2d1b0bfd88db40b600393bebdeb43d570d92e25ca00a7`；需已安装 .NET 8 Desktop Runtime x64）。
 
 ### GitHub Release 自动构建
 

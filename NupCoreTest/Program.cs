@@ -346,7 +346,7 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.03  2026-12-27") throw new Exception("程序标题应为「NUP 管理器 v1.03  2026-12-27」，实际: " + f.Text);
+                    if (f.Text != "NUP 管理器 v1.0.3  2026-12-27") throw new Exception("程序标题应为「NUP 管理器 v1.0.3  2026-12-27」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
