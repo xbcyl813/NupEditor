@@ -678,10 +678,10 @@ namespace NupEditor
             byte[] donorNacp = resolved.Nacp;
             string donorInfo = resolved.NacpSource;
             string version = opt?.DisplayVersion;
-            if (string.IsNullOrEmpty(version)) version = tp.VersionText;
-            if (string.IsNullOrEmpty(version)) version = resolved.DisplayVersion;
-            if (string.IsNullOrEmpty(version)) version = donorNacp != null ? CStr(donorNacp, 0x3060, 0x10).Trim() : "";
-            if (string.IsNullOrEmpty(version)) version = "1.0.0";
+            if (!IsValidDisplayVersion(version)) version = tp.VersionText;
+            if (!IsValidDisplayVersion(version)) version = resolved.DisplayVersion;
+            if (!IsValidDisplayVersion(version)) version = donorNacp != null ? CStr(donorNacp, 0x3060, 0x10).Trim() : "";
+            if (!IsValidDisplayVersion(version)) version = "1.0.0";
 
             progress?.Report($"写入目标 pkg{target}（{tp.Role}），donor NACP={donorInfo}…");
             ulong pid = opt?.PkgTitleId ?? p.TitleId;
@@ -986,6 +986,15 @@ namespace NupEditor
         private static string FirstText(byte[] b) =>
             b == null ? "" : CStr(b, 0, b.Length).TrimEnd('\0').Trim();
 
+        // NACP 显示版本占 0x3060 起 0x10 字节（以 NUL 结尾），即最多 15 字节 UTF-8。
+        // 部分 S2E 包的 TLV 0004 会填整段游戏标题（如 80 字节），不能当作版本号写入 NACP。
+        public static bool IsValidDisplayVersion(string s) =>
+            !string.IsNullOrWhiteSpace(s) && !s.Contains('\0') && Encoding.UTF8.GetByteCount(s) < 0x10;
+
+        // 加密/混淆的 NACP 名称槽按 UTF-8 解码会出现控制字符或 U+FFFD，不能当可读文本展示/沿用。
+        private static bool IsReadableText(string s) =>
+            !string.IsNullOrWhiteSpace(s) && s.IndexOf('\uFFFD') < 0 && !s.Any(char.IsControl);
+
         // 只读分析全部 pkg 的结构与角色（对应 SeedSwap nup.c:406-480）
         public static NupStructure Analyze(NupInfo info, string path)
             => AnalyzeMeta(info.Pkgs, info.Pkgs.Select(p => ReadTlvs(path, p)).ToList(), info);
@@ -1008,7 +1017,13 @@ namespace NupEditor
                     {
                         case 0x0002: if (pm.Nacp == null && IsValidNacp(t.Payload)) pm.Nacp = t.Payload; break;
                         case 0x0003: if (pm.Icon == null && IsValidJpeg(t.Payload)) pm.Icon = t.Payload; break;
-                        case 0x0004: if (pm.VersionText == null) pm.VersionText = FirstText(t.Payload); break;
+                        case 0x0004:
+                            if (pm.VersionText == null)
+                            {
+                                string v = FirstText(t.Payload);
+                                if (IsValidDisplayVersion(v)) pm.VersionText = v;
+                            }
+                            break;
                         case 0x0005: if (pm.NameText == null) pm.NameText = FirstText(t.Payload); break;
                         case 0x0006: if (pm.PublisherText == null) pm.PublisherText = FirstText(t.Payload); break;
                         case 0x0009: if (pm.LocalizedNames.Count == 0) pm.LocalizedNames = ParseLocalized(t.Payload); break;
@@ -1140,13 +1155,13 @@ namespace NupEditor
                 if (st.Pkgs[i].Nacp != null) { r.Nacp = st.Pkgs[i].Nacp; r.NacpPkgIndex = i; break; }
             r.NacpSource = r.Nacp != null ? $"pkg{r.NacpPkgIndex} TLV0002" : "全部 pkg 均无有效 TLV0002";
 
-            // 游戏名：有效 NACP 优先；否则 0009 本地化名；否则 0005
+            // 游戏名：有效 NACP 可读名称优先（加密槽跳过）；否则 0009 本地化名；否则 0005
             if (r.Nacp != null)
             {
                 foreach (int slot in LanguagePreference)
                 {
                     string s = CStr(r.Nacp, slot * 0x300, 0x200).Trim();
-                    if (!string.IsNullOrEmpty(s))
+                    if (IsReadableText(s))
                     {
                         r.Name = s; r.NameSlot = slot;
                         r.NameSource = $"pkg{r.NacpPkgIndex} TLV0002 name[{slot}]";
@@ -1160,31 +1175,31 @@ namespace NupEditor
                 {
                     string tag = PreferredLocalized(st.Pkgs[i].LocalizedNames, out var val);
                     string s = FirstText(val);
-                    if (!string.IsNullOrEmpty(s)) { r.Name = s; r.NameSource = $"pkg{i} TLV0009[{tag}]"; break; }
-                    if (!string.IsNullOrEmpty(st.Pkgs[i].NameText)) { r.Name = st.Pkgs[i].NameText; r.NameSource = $"pkg{i} TLV0005"; break; }
+                    if (IsReadableText(s)) { r.Name = s; r.NameSource = $"pkg{i} TLV0009[{tag}]"; break; }
+                    if (IsReadableText(st.Pkgs[i].NameText)) { r.Name = st.Pkgs[i].NameText; r.NameSource = $"pkg{i} TLV0005"; break; }
                 }
             }
-            // 发行商：NACP 对应槽 → 英文槽 → TLV 0006
+            // 发行商：NACP 对应槽 → 英文槽 → TLV 0006（同样跳过加密乱码）
             if (r.Nacp != null)
             {
                 int slot = r.NameSlot >= 0 ? r.NameSlot : 0;
                 string pub = CStr(r.Nacp, slot * 0x300 + 0x200, 0x100).Trim();
-                if (string.IsNullOrEmpty(pub) && r.NameSlot != 0) pub = CStr(r.Nacp, 0x200, 0x100).Trim();
-                if (!string.IsNullOrEmpty(pub)) { r.Publisher = pub; r.PublisherSource = $"pkg{r.NacpPkgIndex} TLV0002 publisher[{slot}]"; }
+                if (!IsReadableText(pub) && r.NameSlot != 0) pub = CStr(r.Nacp, 0x200, 0x100).Trim();
+                if (IsReadableText(pub)) { r.Publisher = pub; r.PublisherSource = $"pkg{r.NacpPkgIndex} TLV0002 publisher[{slot}]"; }
             }
             if (string.IsNullOrEmpty(r.Publisher))
                 foreach (int i in order)
-                    if (!string.IsNullOrEmpty(st.Pkgs[i].PublisherText))
+                    if (IsReadableText(st.Pkgs[i].PublisherText))
                     { r.Publisher = st.Pkgs[i].PublisherText; r.PublisherSource = $"pkg{i} TLV0006"; break; }
 
-            // 显示版本：TLV 0004 → NACP 0x3060
+            // 显示版本：TLV 0004（仅 ≤15 字节有效，超长通常是误填的游戏标题）→ NACP 0x3060
             foreach (int i in order)
-                if (!string.IsNullOrEmpty(st.Pkgs[i].VersionText))
+                if (IsValidDisplayVersion(st.Pkgs[i].VersionText))
                 { r.DisplayVersion = st.Pkgs[i].VersionText; r.VersionSource = $"pkg{i} TLV0004"; break; }
             if (string.IsNullOrEmpty(r.DisplayVersion) && r.Nacp != null)
             {
                 string v = CStr(r.Nacp, 0x3060, 0x10).Trim();
-                if (!string.IsNullOrEmpty(v)) { r.DisplayVersion = v; r.VersionSource = $"pkg{r.NacpPkgIndex} TLV0002 0x3060"; }
+                if (IsValidDisplayVersion(v)) { r.DisplayVersion = v; r.VersionSource = $"pkg{r.NacpPkgIndex} TLV0002 0x3060"; }
             }
 
             // 图标：TLV 0003 → TLV 0010 本地化图标

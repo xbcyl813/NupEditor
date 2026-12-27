@@ -639,11 +639,11 @@ public partial class Form1 : Form
         if (target < 0 || target >= specs.Count) throw new InvalidDataException("写入目标 pkg 无效");
         var sp = specs[target];
         var donorNacp = currentResolved.Nacp;
-        string version = opt.DisplayVersion
-            ?? currentStructure.Pkgs[target].VersionText
-            ?? currentResolved.DisplayVersion
-            ?? (donorNacp != null ? NupCore.CStr(donorNacp, 0x3060, 0x10).Trim() : "");
-        if (string.IsNullOrEmpty(version)) version = "1.0.0";
+        string version = opt.DisplayVersion;
+        if (!NupCore.IsValidDisplayVersion(version)) version = currentStructure.Pkgs[target].VersionText;
+        if (!NupCore.IsValidDisplayVersion(version)) version = currentResolved.DisplayVersion;
+        if (!NupCore.IsValidDisplayVersion(version)) version = donorNacp != null ? NupCore.CStr(donorNacp, 0x3060, 0x10).Trim() : "";
+        if (!NupCore.IsValidDisplayVersion(version)) version = "1.0.0";
         ulong pid = opt.PkgTitleId ?? sp.TitleId;
         byte[] nacp = NupCore.ApplyMetaOptions(sp.Tlvs, opt, donorNacp, version, pid);
 

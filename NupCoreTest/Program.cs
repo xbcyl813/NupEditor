@@ -77,6 +77,67 @@ class Program
         fs.Write(meta);
     }
 
+        // 复刻《Super Mario Bros. Wonder Switch 2 Edition》异常包特征：
+        // TLV 0004 误填 80 字节完整标题，NACP 名称槽为加密乱码，真实版本在 NACP 0x3060。
+        static void BuildLongVersionNup(string path)
+        {
+            string title = "Super Mario Bros. Wonder – Nintendo Switch 2 Edition + Meetup in Bellabel Park";
+            byte[] titleBytes = System.Text.Encoding.UTF8.GetBytes(title);
+            var nacp = new byte[0x4000];
+            var rnd = new Random(12345);
+            for (int i = 0; i < 0x300; i++) nacp[i] = (byte)rnd.Next(1, 256); // 加密/乱码名称与发行商槽
+            nacp[0x3025] = 1;
+            BitConverter.GetBytes(1u).CopyTo(nacp, 0x302C);
+            System.Text.Encoding.ASCII.GetBytes("1.2.1").CopyTo(nacp, 0x3060);
+
+            var meta = new byte[(8 + nacp.Length) + (8 + titleBytes.Length) * 2];
+            int mo = 0;
+            Tlv(meta, 0x0002, nacp, ref mo);
+            Tlv(meta, 0x0004, titleBytes, ref mo);
+            Tlv(meta, 0x0005, titleBytes, ref mo);
+
+            var toc = new byte[0x30 + 0x40];
+            System.Text.Encoding.ASCII.GetBytes("TOC\x01").CopyTo(toc, 0);
+            BitConverter.GetBytes(1u).CopyTo(toc, 4);
+            BitConverter.GetBytes(0u).CopyTo(toc, 8);
+            BitConverter.GetBytes(0ul).CopyTo(toc, 0x10);
+            BitConverter.GetBytes((ulong)toc.Length).CopyTo(toc, 0x18);
+            BitConverter.GetBytes(1ul).CopyTo(toc, 0x20);
+
+            ulong tocOff = 0x80;
+            ulong metaOff = (tocOff + (ulong)toc.Length + 15) / 16 * 16;
+            ulong fileSize = metaOff + (ulong)meta.Length;
+            int r = 0x30;
+            BitConverter.GetBytes(0x040015100B514001ul).CopyTo(toc, r);
+            BitConverter.GetBytes(0u).CopyTo(toc, r + 0x08);
+            BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(toc, r + 0x0C);
+            BitConverter.GetBytes(0xFFFFFFFFu).CopyTo(toc, r + 0x10);
+            BitConverter.GetBytes(0u).CopyTo(toc, r + 0x14);
+            toc[r + 0x18] = 0;
+            BitConverter.GetBytes(metaOff).CopyTo(toc, r + 0x20);
+            BitConverter.GetBytes((uint)meta.Length).CopyTo(toc, r + 0x28);
+            var sb = new byte[0x80];
+            System.Text.Encoding.ASCII.GetBytes("NUP\x01").CopyTo(sb, 0);
+            BitConverter.GetBytes(tocOff).CopyTo(sb, 0x08);
+            BitConverter.GetBytes((ulong)toc.Length).CopyTo(sb, 0x10);
+            using (var shaTmp = SHA256.Create())
+                shaTmp.ComputeHash(toc).CopyTo(sb, 0x18);
+            BitConverter.GetBytes(metaOff).CopyTo(sb, 0x38);
+            BitConverter.GetBytes(fileSize).CopyTo(sb, 0x40);
+            BitConverter.GetBytes(1u).CopyTo(sb, 0x48);
+            using (var s = SHA256.Create())
+            {
+                var u = new byte[13];
+                BitConverter.GetBytes(0x040015100B514001ul).CopyTo(u, 0);
+                Array.Copy(s.ComputeHash(u), 0, sb, 0x50, 16);
+            }
+            using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
+            fs.Write(sb);
+            fs.Write(toc);
+            fs.Write(new byte[metaOff - tocOff - (ulong)toc.Length]);
+            fs.Write(meta);
+        }
+
         static void TlvAt(byte[] b, ref int o, ushort type, byte[] payload)
         {
             BitConverter.GetBytes(type).CopyTo(b, o);
@@ -1228,6 +1289,36 @@ class Program
                 Console.WriteLine("写入结果:\n" + res.Summary);
                 Console.WriteLine("源样本校验(未变): " + NupCore.Inspect(tmp).TocShaOk);
                 Console.WriteLine($"输出: {dst}");
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "test-long-version")
+            {
+                string tmp = Path.Combine(Path.GetTempPath(), "nup_long_ver_test.nup");
+                string dst = Path.Combine(Path.GetTempPath(), "nup_long_ver_test_edited.nup");
+                if (File.Exists(dst)) File.Delete(dst);
+                BuildLongVersionNup(tmp);
+                byte[] srcSha = SHA256.HashData(File.ReadAllBytes(tmp));
+                var info = NupCore.Inspect(tmp);
+                if (!info.TocShaOk || !info.SizeOk) throw new Exception("样本容器校验失败");
+                var st = NupCore.Analyze(info, tmp);
+                var r = NupCore.Resolve(st);
+                if (r.DisplayVersion != "1.2.1" || r.VersionSource != "pkg0 TLV0002 0x3060")
+                    throw new Exception($"超长 TLV0004 应被忽略并回退到 NACP 版本，实际 '{r.DisplayVersion}' 来源 {r.VersionSource}");
+                if (!r.Name.Contains("Super Mario Bros. Wonder"))
+                    throw new Exception("加密 NACP 名称槽应回退到可读标题，实际 '" + r.Name + "'");
+                var opt = new NupCore.WriteOptions { NewName = "超级马力欧兄弟 惊奇" };
+                NupCore.WriteNewFile(tmp, dst, 0, opt, null);
+                var dstInfo = NupCore.Inspect(dst);
+                var dstTlvs = NupCore.ReadTlvs(dst, dstInfo.Pkgs[0]);
+                var nacp = dstTlvs.First(t => t.Type == 0x0002).Payload;
+                string dv = NupCore.CStr(nacp, 0x3060, 0x10).Trim();
+                if (dv != "1.2.1") throw new Exception("写入后版本应保持 1.2.1，实际 " + dv);
+                string tlv4 = NupCore.CStr(dstTlvs.First(t => t.Type == 0x0004).Payload, 0, 64).Trim();
+                if (tlv4 != "1.2.1") throw new Exception("写入后 TLV0004 应为 1.2.1，实际 " + tlv4);
+                if (!SHA256.HashData(File.ReadAllBytes(tmp)).SequenceEqual(srcSha))
+                    throw new Exception("源文件被改动");
+                Console.WriteLine("PASS: TLV0004 误填长标题回退 NACP 版本，修改信息成功且保留 1.2.1");
                 return 0;
             }
 
