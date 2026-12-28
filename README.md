@@ -1,5 +1,7 @@
 # NUP 管理器（NupEditor）
 
+简体中文 | [English](README.en.md)
+
 面向 Nintendo Switch 2 NUP 格式的 Windows 桌面工具，支持按 SeedSwap 多 pkg 语义读取与回写游戏元数据，以及 NUP 解包与游戏文件夹压制。
 
 窗口标题为「NUP 管理器 v1.0.3  2026-12-27」，程序集与可执行文件名为 `NupEditor.exe`。
