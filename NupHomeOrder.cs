@@ -106,7 +106,7 @@ namespace NupEditor
         private static Plan BuildPlan(NupArchive ar, IProgress<string> progress, CancellationToken ct)
         {
             Check(ct);
-            progress?.Report("解析 TOC 与 pkg 角色…");
+            progress?.Report(Lang.T("order.parse_toc"));
             var plan = new Plan { Archive = ar };
             var titles = Titles(ar);
             plan.Titles = titles;
@@ -269,37 +269,37 @@ namespace NupEditor
                 NeedsReorder = needsReorder,
                 TitleSummaries = titleSummaries.ToArray(),
             };
-            if (needsReorder) est.AdviceShort = "建议进行游戏文件重组";
-            else est.AdviceShort = "不需要文件重组";
+            if (needsReorder) est.AdviceShort = Lang.T("order.advice_reorder");
+            else est.AdviceShort = Lang.T("order.advice_no_reorder");
 
-            est.Lines.Add("══ 游戏文件重组分析（只读，原件未动）══");
-            est.Lines.Add($"文件: {ar.Path}");
-            est.Lines.Add($"当前大小: {est.SourceSize:N0} B ({Gb(est.SourceSize)})   TOC 偏移: {est.TocOffset:N0}");
-            est.Lines.Add($"HOME 逻辑镜像: {est.HomeTargetLimit:N0} B ({Gb(est.HomeTargetLimit)})   title 数: {est.TitleCount}");
+            est.Lines.Add(Lang.T("order.analysis_header"));
+            est.Lines.Add(Lang.TF("order.line_file", ar.Path));
+            est.Lines.Add(Lang.TF("order.line_size", est.SourceSize.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), Gb(est.SourceSize), est.TocOffset.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)));
+            est.Lines.Add(Lang.TF("order.line_home", est.HomeTargetLimit.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), Gb(est.HomeTargetLimit), est.TitleCount));
             foreach (var s in titleSummaries) est.Lines.Add("  " + s);
-            est.Lines.Add($"唯一 RomFS 物理 extent: {est.UniqueRomfsExtents:N0} → 展开后 {est.HomeBlocks:N0} 块（非 RomFS 保留 {est.ExtraExtents} 块）");
-            est.Lines.Add($"跨 title 不同目标偏移共享: {est.SharedDiffExtents:N0} 个 extent，展开净增 {est.ExpansionBytes:N0} B ({Gb(est.ExpansionBytes)})");
-            est.Lines.Add($"源文件结构预检: {(origMonotonic ? "PASS" : "FAIL")}  backwards={origBackwards}  max_gap={origMaxGap} (上限 {OrderedGap})");
-            est.Lines.Add($"预计新文件大小: {est.EstimatedNewSize:N0} B ({Gb(est.EstimatedNewSize)})   增量 {est.Delta:+#,##0;-#,##0;0} B ({Gb(Math.Abs(est.Delta))})");
-            est.Lines.Add($"重组后结构预检: {(est.Monotonic ? "PASS" : "FAIL")}  backwards={est.Backwards}  max_gap={est.MaxGap}");
+            est.Lines.Add(Lang.TF("order.line_extents", est.UniqueRomfsExtents.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), est.HomeBlocks.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), est.ExtraExtents));
+            est.Lines.Add(Lang.TF("order.line_shared", est.SharedDiffExtents.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), est.ExpansionBytes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), Gb(est.ExpansionBytes)));
+            est.Lines.Add(Lang.TF("order.line_src_precheck", origMonotonic ? "PASS" : "FAIL", origBackwards, origMaxGap, OrderedGap));
+            est.Lines.Add(Lang.TF("order.line_new_size", est.EstimatedNewSize.ToString("N0", System.Globalization.CultureInfo.InvariantCulture), Gb(est.EstimatedNewSize), est.Delta.ToString("+#,##0;-#,##0;0", System.Globalization.CultureInfo.InvariantCulture), Gb(Math.Abs(est.Delta))));
+            est.Lines.Add(Lang.TF("order.line_post_precheck", est.Monotonic ? "PASS" : "FAIL", est.Backwards, est.MaxGap));
             est.Lines.Add("────────────────────────────────────────");
             est.Lines.Add("");
             if (needsReorder)
             {
-                est.Lines.Add("【结论】建议进行游戏文件重组");
-                est.Lines.Add("SeedSwap 安装该游戏时，会在 Switch 2 主机上进行文件重组再安装，会占用双倍空间（TF 卡库副本 + HOME 副本）。");
-                est.Lines.Add("建议先在 PC 上重组并另存新文件，再用 SeedSwap 安装，可省下主机上的额外空间与等待时间。");
-                est.Lines.Add("增容估算为纯 TOC 计算（不读 payload），精确到字节；重组输出将全量复验 SHA-256 与 meta TLV，原件始终只读。");
+                est.Lines.Add(Lang.T("order.conclusion_reorder"));
+                est.Lines.Add(Lang.T("order.conclusion_reorder_detail1"));
+                est.Lines.Add(Lang.T("order.conclusion_reorder_detail2"));
+                est.Lines.Add(Lang.T("order.conclusion_reorder_detail3"));
             }
             else if (titles.Count <= 1)
             {
-                est.Lines.Add("【结论】不需要文件重组");
-                est.Lines.Add("该 NUP 没有随包 DLC，SeedSwap 直接安装本体，不会走回退路线。");
+                est.Lines.Add(Lang.T("order.conclusion_no_dlc"));
+                est.Lines.Add(Lang.T("order.conclusion_no_dlc_detail"));
             }
             else
             {
-                est.Lines.Add("【结论】不需要文件重组");
-                est.Lines.Add("该 NUP 的游戏与 DLC 数据已按 HOME 顺序排列，SeedSwap 可直接串流安装，不会走回退路线。");
+                est.Lines.Add(Lang.T("order.conclusion_no_dlc"));
+                est.Lines.Add(Lang.T("order.conclusion_ordered_detail"));
             }
             est.Lines.Add("────────────────────────────────────────");
             plan.Estimate = est;
@@ -314,17 +314,17 @@ namespace NupEditor
             srcPath = Path.GetFullPath(srcPath);
             dstPath = Path.GetFullPath(dstPath);
             if (string.Equals(srcPath, dstPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("重排必须输出为新文件，不能覆盖原件");
+                throw new InvalidOperationException(Lang.T("order.err_must_new"));
             if (File.Exists(dstPath))
-                throw new IOException("输出文件已存在，拒绝覆盖：" + dstPath);
+                throw new IOException(Lang.TF("order.err_out_exists", dstPath));
 
             using var ar = NupArchive.Open(srcPath, ct);
             var plan = BuildPlan(ar, progress, ct);
             var est = plan.Estimate;
-            if (!est.Monotonic) throw new InvalidDataException("单调预检未通过，拒绝写出");
+            if (!est.Monotonic) throw new InvalidDataException(Lang.T("order.err_not_monotonic"));
             long free = new DriveInfo(Path.GetPathRoot(dstPath)).AvailableFreeSpace;
             if (free < est.EstimatedNewSize)
-                throw new IOException($"目标盘剩余空间不足：需要 {Gb(est.EstimatedNewSize)}，可用 {Gb(free)}");
+                throw new IOException(Lang.TF("order.err_disk_space", Gb(est.EstimatedNewSize), Gb(free)));
 
             Directory.CreateDirectory(Path.GetDirectoryName(dstPath));
             string partial = dstPath + ".partial";
@@ -355,7 +355,7 @@ namespace NupEditor
                     var fr = ar.Files[fi];
                     if (fr.Size == 0) continue;
                     if (!offMap.TryGetValue((pi, fr.Offset, fr.Size), out ulong noff))
-                        throw new InvalidDataException($"未映射 RomFS 记录 {fi} (off={fr.Offset} size={fr.Size})");
+                        throw new InvalidDataException(Lang.TF("order.err_unmapped_romfs", fi, fr.Offset, fr.Size));
                     NupCore.PutU64(toc, fileAt + fi * 0x50 + 0x10, noff);
                     updated.Add(fi);
                 }
@@ -366,7 +366,7 @@ namespace NupEditor
                 var fr = ar.Files[fi];
                 if (fr.Size == 0) continue;
                 if (!srcOffMap.TryGetValue(fr.Offset, out ulong noff))
-                    throw new InvalidDataException($"未映射非 RomFS 记录 {fi} (off={fr.Offset})");
+                    throw new InvalidDataException(Lang.TF("order.err_unmapped_other", fi, fr.Offset));
                 NupCore.PutU64(toc, fileAt + fi * 0x50 + 0x10, noff);
             }
             foreach (int pi in plan.Titles)
@@ -384,11 +384,11 @@ namespace NupEditor
                 using (var src = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, IoBuf, FileOptions.RandomAccess))
                 using (var dst = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, IoBuf, FileOptions.SequentialScan))
                 {
-                    Report(1, "写入 superblock / TOC…");
+                    Report(1, Lang.T("order.write_sb_toc"));
                     dst.Write(sb);
                     dst.Write(toc);
                     if (dst.Position < (long)plan.NewTocOff + (long)info.TocSize)
-                        throw new InvalidDataException("TOC 与 blob 区重叠");
+                        throw new InvalidDataException(Lang.T("order.err_toc_blob_overlap"));
                     if (dst.Position < (long)plan.NewBlobOff)
                         ZeroFill(dst, (long)plan.NewBlobOff - dst.Position);
 
@@ -404,7 +404,7 @@ namespace NupEditor
                             if (dst.Position < (long)b.NewOff)
                                 ZeroFill(dst, (long)b.NewOff - dst.Position);
                             if (dst.Position != (long)b.NewOff)
-                                throw new InvalidDataException($"物理块布局错位 @ {b.NewOff}");
+                                throw new InvalidDataException(Lang.TF("order.err_block_misalign", b.NewOff));
                             CopyExact(src, dst, b.SrcOff, b.Stored, buf);
                             done += (long)b.Stored;
                             int p = 2 + (int)(88.0 * done / Math.Max(1, totalStored));
@@ -418,17 +418,17 @@ namespace NupEditor
                         if (dst.Position < (long)metaOff)
                             ZeroFill(dst, (long)metaOff - dst.Position);
                         if (dst.Position != (long)metaOff)
-                            throw new InvalidDataException($"meta 布局错位 @ {metaOff}");
+                            throw new InvalidDataException(Lang.TF("order.err_meta_misalign", metaOff));
                         CopyExact(src, dst, info.Pkgs[pi].MetaOffset, (ulong)info.Pkgs[pi].MetaSize, buf);
                     }
                     if (dst.Position < (long)plan.NewSize) ZeroFill(dst, (long)plan.NewSize - dst.Position);
                     dst.Flush(true);
                 }
 
-                Report(90, "重新打开并全量复验（结构 / 块 SHA-256 / TLV）…");
+                Report(90, Lang.T("order.verify_reopen"));
                 Verify(partial, srcPath, plan, buf, progress, ct);
                 File.Move(partial, dstPath, true);
-                Report(100, "完成：" + dstPath);
+                Report(100, Lang.TF("order.done_report", dstPath));
                 return est;
             }
             catch
@@ -484,10 +484,10 @@ namespace NupEditor
             using var src = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, IoBuf, FileOptions.RandomAccess);
             using var dst = new FileStream(partial, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, IoBuf, FileOptions.RandomAccess);
             if (chk.Files.Count != plan.Archive.Files.Count)
-                throw new InvalidDataException("复验失败：file record 数量变化");
+                throw new InvalidDataException(Lang.T("order.err_record_count"));
             for (int i = 0; i < chk.Files.Count; i++)
                 if (!chk.Files[i].Sha.AsSpan().SequenceEqual(plan.Archive.Files[i].Sha))
-                    throw new InvalidDataException($"复验失败：file record {i} 的 SHA 变化");
+                    throw new InvalidDataException(Lang.TF("order.err_record_sha", i));
             var groups = plan.Blocks.Concat(plan.Extra).ToList();
             for (int i = 0; i < groups.Count; i++)
             {
@@ -496,7 +496,7 @@ namespace NupEditor
                 byte[] a = RawSha(src, b.SrcOff, b.Stored, buf);
                 byte[] c = RawSha(dst, b.NewOff, b.Stored, buf);
                 if (!a.AsSpan().SequenceEqual(c))
-                    throw new InvalidDataException($"复验失败：物理块 {i} 内容不一致");
+                    throw new InvalidDataException(Lang.TF("order.err_block_sha", i));
             }
             foreach (int pi in plan.Titles)
             {
@@ -504,9 +504,9 @@ namespace NupEditor
                 var orig = plan.Archive.Packages[pi];
                 if (p.Tlvs.Count != orig.Tlvs.Count ||
                     !p.Tlvs.Zip(orig.Tlvs, (x, y) => x.Type == y.Type && x.Payload.AsSpan().SequenceEqual(y.Payload)).All(eq => eq))
-                    throw new InvalidDataException($"复验失败：pkg{pi} 的 meta TLV 变化");
+                    throw new InvalidDataException(Lang.TF("order.err_meta_tlv", pi));
             }
-            progress?.Report("复验通过：结构 / UUID / 全部 file record SHA / 物理块 SHA / meta TLV 均一致");
+            progress?.Report(Lang.T("order.verify_ok"));
         }
     }
 }

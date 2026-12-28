@@ -57,8 +57,8 @@ public sealed class LookupCandidate
     public string IconSource;
     public bool ExactMatch;
     public string Display =>
-        (Title ?? "(无名)") + (string.IsNullOrEmpty(Publisher) ? "" : "  |  " + Publisher)
-        + "  |  " + Source + (ExactMatch ? "（精确匹配）" : "")
+        (Title ?? Lang.T("lookup.unnamed")) + (string.IsNullOrEmpty(Publisher) ? "" : "  |  " + Publisher)
+        + "  |  " + Source + (ExactMatch ? Lang.T("lookup.exact_match") : "")
         + (string.IsNullOrEmpty(NsuId) ? "" : "  |  nsuid=" + NsuId);
 }
 
@@ -139,16 +139,16 @@ public static class TitleIdLookup
         if (res.OfficialOk) return res;
         if (TryDeriveBaseTitleId(tid, out ulong baseId))
         {
-            Say($"  检测到更新/DLC Title ID {tid:X16}，尝试对应游戏本体 {baseId:X16}…");
+            Say(Lang.TF("lookup.update_dlc", tid.ToString("X16"), baseId.ToString("X16")));
             var fallback = QueryOfficialCore(baseId, log);
             if (fallback.OfficialOk)
             {
-                Say($"  已按本体 Title ID {baseId:X16} 取得官方信息");
+                Say(Lang.TF("lookup.base_ok", baseId.ToString("X16")));
                 return fallback;
             }
-            Say($"  本体 Title ID {baseId:X16} 也未返回官方信息");
+            Say(Lang.TF("lookup.base_miss", baseId.ToString("X16")));
         }
-        Say("  4 个任天堂官方商店均未返回信息");
+        Say(Lang.T("lookup.all_miss"));
         return res;
     }
 
@@ -168,7 +168,7 @@ public static class TitleIdLookup
             ("JP", 2),   // ja
             ("HK", 13),  // zh-TW (Hong Kong, China store)
         };
-        Say($"查询 Title ID {hex}（4 个任天堂官方商店并行）…");
+        Say(Lang.TF("lookup.start", hex));
         var tasks = regionSlots.Select(async rs =>
         {
             string url = $"https://ec.nintendo.com/apps/{hex}/{rs.Region}";
@@ -179,26 +179,26 @@ public static class TitleIdLookup
                 string finalUrl = resp.RequestMessage?.RequestUri?.AbsoluteUri ?? url;
                 if (!resp.IsSuccessStatusCode)
                 {
-                    Say($"  官方商店 {rs.Region}: HTTP {(int)resp.StatusCode}");
+                    Say(Lang.TF("lookup.store_http", rs.Region, (int)resp.StatusCode));
                     return;
                 }
                 string html = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
                 var page = ParseOfficialPage(html);
                 if (string.IsNullOrEmpty(page.Name))
                 {
-                    Say($"  官方商店 {rs.Region}: 未解析到游戏名");
+                    Say(Lang.TF("lookup.store_no_name", rs.Region));
                     return;
                 }
                 pages[rs.Region] = page;
                 finalUrls[rs.Region] = finalUrl;
-                Say($"  官方商店 {rs.Region}: {page.Name}"
-                    + (string.IsNullOrEmpty(page.Publisher) ? "" : $" | 发行商={page.Publisher}"));
+                Say(Lang.TF("lookup.store_name", rs.Region, page.Name)
+                    + (string.IsNullOrEmpty(page.Publisher) ? "" : Lang.TF("lookup.store_pub", page.Publisher)));
             }
             catch (OperationCanceledException)
             {
-                Say($"  官方商店 {rs.Region}: 超过 {ServerTimeoutSeconds} 秒未返回，已跳过");
+                Say(Lang.TF("lookup.store_timeout", rs.Region, ServerTimeoutSeconds));
             }
-            catch (Exception ex) { Say($"  官方商店 {rs.Region} 不可用（{ex.GetType().Name}）"); }
+            catch (Exception ex) { Say(Lang.TF("lookup.store_unavailable", rs.Region, ex.GetType().Name)); }
         }).ToArray();
 
         Task.WaitAll(tasks);
@@ -251,16 +251,16 @@ public static class TitleIdLookup
                 if (!m.LangNames.ContainsKey(0)) { m.LangNames[0] = officialTitle; m.OfficialSlots.Add(0); }
                 if (!m.LangNames.ContainsKey(1)) { m.LangNames[1] = officialTitle; m.OfficialSlots.Add(1); }
             }
-            AddSource(m, "eShop官方索引");
+            AddSource(m, Lang.T("lookup.eshofficial_index"));
         }
 
         // 官方图标并行下载：优先官方方图（与旧版一致），失败再退回各区 eShop 商品图
         var squareCands = new List<(string Url, string Source)>();
         if (!string.IsNullOrEmpty(m.IconUrl))
         {
-            squareCands.Add((m.IconUrl, "官方商店索引方图"));
+            squareCands.Add((m.IconUrl, Lang.T("lookup.store_index_icon")));
             string raw = Regex.Replace(m.IconUrl, @"/c_fill,w_\d+,h_\d+/f_jpg/q_\d+/", "/q_auto/f_auto/");
-            if (raw != m.IconUrl) squareCands.Add((raw, "官方商店索引方图"));
+            if (raw != m.IconUrl) squareCands.Add((raw, Lang.T("lookup.store_index_icon")));
         }
         m.IconJpeg = FetchIconsParallel(squareCands, Say, out m.IconSource);
         if (m.IconJpeg == null)
@@ -268,10 +268,10 @@ public static class TitleIdLookup
             var shopCands = new List<(string Url, string Source)>();
             foreach (string key in new[] { "HK", "US", "GB", "JP" })
                 if (pages.TryGetValue(key, out var page) && !string.IsNullOrEmpty(page.ImageUrl))
-                    shopCands.Add((page.ImageUrl, $"eShop/{key} 官方商品图"));
+                    shopCands.Add((page.ImageUrl, Lang.TF("lookup.eshofficial_icon", key)));
             m.IconJpeg = FetchIconsParallel(shopCands, Say, out m.IconSource);
         }
-        if (m.IconJpeg == null) Say("  官方商店图标未获取到（可手动选图）");
+        if (m.IconJpeg == null) Say(Lang.T("lookup.store_icon_missing"));
         return res;
     }
 
@@ -305,9 +305,9 @@ public static class TitleIdLookup
             }
             catch (OperationCanceledException)
             {
-                say?.Invoke($"  官方商店索引「{q}」超过 {ServerTimeoutSeconds} 秒未返回，已跳过");
+                say?.Invoke(Lang.TF("lookup.index_timeout", q, ServerTimeoutSeconds));
             }
-            catch (Exception ex) { say?.Invoke($"  官方商店索引「{q}」不可用（{ex.GetType().Name}）"); }
+            catch (Exception ex) { say?.Invoke(Lang.TF("lookup.index_unavailable", q, ex.GetType().Name)); }
         })).ToArray();
         Task.WaitAll(tasks);
 
@@ -331,11 +331,11 @@ public static class TitleIdLookup
         if (best.HasValue)
         {
             var h = best.Value;
-            say?.Invoke($"  官方商店索引: {GetStr(h, "title")}"
-                + (string.IsNullOrEmpty(GetStr(h, "softwarePublisher")) ? "" : $" | 发行商={GetStr(h, "softwarePublisher")}")
+            say?.Invoke(Lang.TF("lookup.index_entry_i", GetStr(h, "title"))
+                + (string.IsNullOrEmpty(GetStr(h, "softwarePublisher")) ? "" : Lang.TF("lookup.index_pub_i", GetStr(h, "softwarePublisher")))
                 + (string.IsNullOrEmpty(GetStr(h, "nsuid")) ? "" : $" | nsuid={GetStr(h, "nsuid")}"));
         }
-        else say?.Invoke("  官方商店索引未找到与官方页面精确匹配的条目");
+        else say?.Invoke(Lang.T("lookup.index_no_match"));
         return best;
     }
 
@@ -356,7 +356,7 @@ public static class TitleIdLookup
         var bag = new ConcurrentBag<LookupCandidate>();
         var db = new TitleDbInfo();
         var hintQueries = BuildAlgoliaQueries(hintName);
-        Say($"候选接口并行查询：TitleDB（Title ID 精确） + {hintQueries.Count} 个商店索引查询词…");
+        Say(Lang.TF("lookup.candidates_start", hintQueries.Count));
         var tasks = new List<Task>();
         foreach (string suffix in new[] { "?lang=zh", "" })
             tasks.Add(Task.Run(() => ReadTitleDb(hex + suffix, db, Say)));
@@ -369,20 +369,20 @@ public static class TitleIdLookup
             bag.Add(new LookupCandidate
             {
                 Title = db.Name, Publisher = db.Publisher, NsuId = db.NsuId,
-                Source = "TitleDB（Title ID 精确）", Languages = db.Languages,
+                Source = Lang.T("lookup.titldb_exact"), Languages = db.Languages,
                 IconUrls = string.IsNullOrEmpty(db.Icon) ? Array.Empty<string>() : new[] { db.Icon },
                 ExactMatch = true, Score = 1.0, Query = hex,
             });
-            Say($"  TitleDB 精确命中: {db.Name}");
+            Say(Lang.TF("lookup.titldb_hit", db.Name));
             var more = BuildAlgoliaQueries(db.Name)
                 .Where(q => !hintQueries.Contains(q, StringComparer.OrdinalIgnoreCase)).ToArray();
             if (more.Length > 0)
             {
-                Say($"  用精确名称并行复核商店索引（{more.Length} 个查询词）…");
+                Say(Lang.TF("lookup.recheck_index", more.Length));
                 Task.WaitAll(more.Select(q => Task.Run(() => QueryAlgoliaHits(q, bag, Say))).ToArray());
             }
         }
-        else Say("  TitleDB 未命中此 Title ID");
+        else Say(Lang.T("lookup.titldb_miss"));
 
         var list = bag.GroupBy(c => (c.Title?.Trim().ToLowerInvariant(),
                 c.Publisher?.Trim().ToLowerInvariant(), c.NsuId ?? ""))
@@ -393,7 +393,7 @@ public static class TitleIdLookup
                 if (string.Equals(c.NsuId, db.NsuId, StringComparison.OrdinalIgnoreCase)) c.ExactMatch = true;
         list = list.OrderByDescending(c => c.ExactMatch).ThenByDescending(c => c.Score)
             .Take(12).ToList();
-        Say($"候选接口共取得 {list.Count} 条候选，并行获取图标…");
+        Say(Lang.TF("lookup.candidates_got", list.Count));
         Task.WaitAll(list.Select(c => Task.Run(() =>
         {
             c.IconJpeg = FetchIconsParallel(c.IconUrls.Select(u => (u, c.Source)), null, out c.IconSource);
@@ -694,18 +694,18 @@ public static class TitleIdLookup
                 bag.Add(new LookupCandidate
                 {
                     Title = title, Publisher = GetStr(h, "softwarePublisher"),
-                    NsuId = GetStr(h, "nsuid"), Source = "任天堂商店索引",
+                    NsuId = GetStr(h, "nsuid"), Source = Lang.T("lookup.nintendo_index"),
                     IconUrls = urls.ToArray(), Score = s, Query = query,
                 });
                 added++;
             }
-            say?.Invoke($"  商店索引「{query}」: {added} 条候选");
+            say?.Invoke(Lang.TF("lookup.index_result", query, added));
         }
         catch (OperationCanceledException)
         {
-            say?.Invoke($"  商店索引「{query}」超过 {ServerTimeoutSeconds} 秒未返回，已跳过");
+            say?.Invoke(Lang.TF("lookup.index_timeout2", query, ServerTimeoutSeconds));
         }
-        catch (Exception ex) { say?.Invoke($"  商店索引「{query}」不可用（{ex.GetType().Name}）"); }
+        catch (Exception ex) { say?.Invoke(Lang.TF("lookup.index_unavailable2", query, ex.GetType().Name)); }
     }
 
     private sealed class TitleDbInfo
@@ -719,7 +719,7 @@ public static class TitleIdLookup
         string json = null;
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(ServerTimeoutSeconds));
         try { json = Http.GetStringAsync(url, cts.Token).GetAwaiter().GetResult(); }
-        catch (OperationCanceledException) { say?.Invoke($"  TitleDB 超过 {ServerTimeoutSeconds} 秒未返回，已跳过"); return; }
+        catch (OperationCanceledException) { say?.Invoke(Lang.TF("lookup.titldb_timeout", ServerTimeoutSeconds)); return; }
         catch (Exception) { return; }
         if (string.IsNullOrWhiteSpace(json)) return;
         try
@@ -735,7 +735,7 @@ public static class TitleIdLookup
             if (info.Languages.Length == 0 && r.TryGetProperty("languages", out var langs) && langs.ValueKind == JsonValueKind.Array)
                 info.Languages = langs.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrEmpty(x)).ToArray();
         }
-        catch (Exception ex) { say?.Invoke($"  TitleDB 解析失败（{ex.GetType().Name}）"); }
+        catch (Exception ex) { say?.Invoke(Lang.TF("lookup.titldb_parse_fail", ex.GetType().Name)); }
     }
 
     // 并行下载一组图标候选，取第一个成功解码的；总超时 20s
@@ -765,7 +765,7 @@ public static class TitleIdLookup
             if (r?.Jpeg != null)
             {
                 source = r.Value.Source;
-                say?.Invoke($"  已获取图标（{source}，256×256 Q{r.Value.Quality}，{r.Value.Bytes / 1024.0:F1} KB）");
+                say?.Invoke(Lang.TF("lookup.icon_got_i", source, r.Value.Quality, string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:F1}", r.Value.Bytes / 1024.0)));
                 cts.Cancel();
                 return r.Value.Jpeg;
             }

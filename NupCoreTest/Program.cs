@@ -250,8 +250,8 @@ class Program
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                     var tabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var editTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
-                    Console.WriteLine("LabelW=" + typeof(Form1).GetField("LabelW",
-                        System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).GetValue(null));
+                    Console.WriteLine("LabelW=" + typeof(Form1).GetProperty("LabelW",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(f));
                     Console.WriteLine("top tabs=[" + string.Join(",", tabs.TabPages.Cast<System.Windows.Forms.TabPage>().Select(t => t.Text)) + "]");
                     Console.WriteLine("edit sub tabs=[" + string.Join(",", editTabs.TabPages.Cast<System.Windows.Forms.TabPage>().Select(t => t.Text)) + "]");
                     var stack = (System.Windows.Forms.TableLayoutPanel)editTabs.TabPages[0].Controls[0];
@@ -331,6 +331,7 @@ class Program
                 }
                 if (args.Length >= 1 && args[0] == "test-ui-mode")
                 {
+                    Lang.Set(UiLang.Zh);
                     using var f = new Form1();
                     f.Show();
                     System.Windows.Forms.Application.DoEvents();
@@ -346,14 +347,14 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.0.3  2026-12-27") throw new Exception("程序标题应为「NUP 管理器 v1.0.3  2026-12-27」，实际: " + f.Text);
+                    if (f.Text != Lang.T("app.title")) throw new Exception("程序标题应为「" + Lang.T("app.title") + "」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
-                    if (topTabs.TabPages.Count != 4 || topTabs.TabPages[0].Text != "信息修改/压制nup" ||
-                        topTabs.TabPages[1].Text != "解包" || topTabs.TabPages[2].Text != "完整性诊断" ||
-                        topTabs.TabPages[3].Text != "游戏文件重组")
-                        throw new Exception("顶层标签应为「信息修改/压制nup」「解包」「完整性诊断」「游戏文件重组」");
+                    if (topTabs.TabPages.Count != 4 || topTabs.TabPages[0].Text != Lang.T("tab.edit") ||
+                        topTabs.TabPages[1].Text != Lang.T("tab.unpack") || topTabs.TabPages[2].Text != Lang.T("tab.diag") ||
+                        topTabs.TabPages[3].Text != Lang.T("tab.homeorder"))
+                        throw new Exception("顶层标签应为「" + Lang.T("tab.edit") + "」「" + Lang.T("tab.unpack") + "」「" + Lang.T("tab.diag") + "」「" + Lang.T("tab.homeorder") + "」");
                     if (typeof(Form1).GetField("btnOrderEstimate", flags) != null)
                         throw new Exception("估算增容按钮已取消，选中文件后自动分析");
                     if (typeof(Form1).GetField("chkPackHomeDirect", flags) != null)
@@ -371,10 +372,10 @@ class Program
                     if (promptMethod == null) throw new Exception("缺少 BuildHomeOrderPrompt");
                     string promptSave = (string)promptMethod.Invoke(null, new object[] { 5_220_000_000L, false });
                     string promptPack = (string)promptMethod.Invoke(null, new object[] { 5_380_000_000L, true });
-                    string wantTail = "进行游戏文件重组优化后，可通过seedswap串流安装，不占用额外空间。预计重组会使游戏文件变大 ";
-                    string wantChoice = "\r\n需要进行文件重组，请选择“是”；不重组，选择“否”；不进入下一步，选择“取消”。";
-                    if (promptSave != "当前游戏会在使用seedswap安装时占用主机双倍存储空间，" + wantTail + "5.22 GB。" + wantChoice ||
-                        promptPack != "当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间，" + wantTail + "5.38 GB。" + wantChoice)
+                    string wantTail = Lang.T("order.prompt_tail");
+                    string wantChoice = Lang.T("order.prompt_choice");
+                    if (promptSave != Lang.TF("order.prompt_head_save", "5.22 GB") + wantTail + wantChoice ||
+                        promptPack != Lang.TF("order.prompt_head_pack", "5.38 GB") + wantTail + wantChoice)
                         throw new Exception("策略询问文案与用户定稿不一致");
                     Console.WriteLine("【另存策略询问文案】\r\n" + promptSave);
                     Console.WriteLine("【压制策略询问文案】\r\n" + promptPack);
@@ -384,8 +385,8 @@ class Program
                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
                     if (degradedMethod == null) throw new Exception("缺少 BuildPackDegradedNotice");
                     string degradedText = (string)degradedMethod.Invoke(null, null);
-                    if (!degradedText.Contains("未进行游戏文件重组优化") || !degradedText.Contains("默认策略") ||
-                        !degradedText.Contains("「游戏文件重组」页"))
+                    if (!degradedText.Contains(Lang.T("order.degraded_contains")) || !degradedText.Contains(Lang.T("order.degraded_default")) ||
+                        !degradedText.Contains(Lang.T("tab.homeorder")))
                         throw new Exception("压制降级提示未明确告知未输出重组版 NUP");
                     // 预分析阶段接入取消：PackFolder 生成的后台方法应把 CancellationToken 传入
                     // PreviewHomeDirect，并捕获 OperationCanceledException 后直接结束、不写文件
@@ -442,10 +443,10 @@ class Program
                         throw new Exception("游戏文件重组顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderReport")).ReadOnly)
                         throw new Exception("游戏文件重组报告框应为只读");
-                    if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != "基础信息" ||
-                        subTabs.TabPages[1].Text != "语言 / 掩码" || subTabs.TabPages[2].Text != "高级 NACP 字段" ||
-                        subTabs.TabPages[3].Text != "容器 / pkg 记录")
-                        throw new Exception("「信息修改/压制nup」内部应含 4 个子页（完整性诊断已独立为顶层页）");
+                    if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != Lang.T("tab.basic") ||
+                        subTabs.TabPages[1].Text != Lang.T("tab.lang") || subTabs.TabPages[2].Text != Lang.T("tab.fields") ||
+                        subTabs.TabPages[3].Text != Lang.T("tab.container"))
+                        throw new Exception("「" + Lang.T("tab.edit") + "」内部应含 4 个子页（完整性诊断已独立为顶层页）");
                     if (((System.Windows.Forms.Button)F("btnDiagRun")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
@@ -542,7 +543,8 @@ class Program
                     Directory.CreateDirectory(Path.Combine(tmp, "base"));
                     try
                     {
-                        typeof(Form1).GetMethod("InspectFolder", flags).Invoke(f, new object[] { tmp });
+                        typeof(Form1).GetMethod("OpenGameFolder", flags).Invoke(f, new object[] { tmp });
+                        System.Windows.Forms.Application.DoEvents();
                         Check("btnPack", true);
                         Check("btnApply", false);
                         string wantOut = Path.Combine(Path.GetDirectoryName(tmp), Path.GetFileName(tmp) + ".nup");
@@ -559,8 +561,8 @@ class Program
                     Check("btnPack", false);
 
                     // 1) 标签列宽合理，所有文本框左端对齐
-                    int labelW = (int)typeof(Form1).GetField("LabelW", flags | System.Reflection.BindingFlags.Static).GetValue(null);
-                    if (labelW < 60 || labelW > 95) throw new Exception($"标签列宽不合理: {labelW}");
+                    int labelW = (int)typeof(Form1).GetProperty("LabelW", flags).GetValue(f);
+                    if (labelW < 60 || labelW > 160) throw new Exception($"标签列宽不合理: {labelW}");
                     foreach (string boxName in new[] { "txtNup", "txtArcFolder", "txtName", "txtPublisher", "txtVersion",
                                                        "txtIcon", "txtOutput", "txtTitleId", "txtPkgVersion", "txtKind", "txtFlags" })
                     {
@@ -638,13 +640,28 @@ class Program
                     if (gap < 6 || gap > 12) throw new Exception($"按钮行上方间距应约 10px，实际 {gap}px");
                     // 8) 解包页标题无多余装饰符号
                     var firstLabel = (System.Windows.Forms.Label)arcStack.Controls[0];
-                    if (firstLabel.Text.StartsWith("──") || !firstLabel.Text.StartsWith("解包："))
+                    if (firstLabel.Text.StartsWith("──") || !firstLabel.Text.StartsWith(Lang.T("unpack.heading_prefix")))
                         throw new Exception("解包页标题不应带「──」前缀: " + firstLabel.Text);
                     // 9) 解包页 pkg 列表高度应能容纳 8 行
                     var arcPkgs = (System.Windows.Forms.CheckedListBox)F("lstArcPkgs");
                     if (arcPkgs.Height < arcPkgs.ItemHeight * 8 + 4)
                         throw new Exception($"解包页 pkg 列表不足 8 行或末行余量不足: Height={arcPkgs.Height}, ItemHeight={arcPkgs.ItemHeight}");
-                    Console.WriteLine("PASS: 顶层四页（完整性诊断、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
+                    // Switch to English: the whole UI must rebuild in English (tabs, title, label column).
+                    typeof(Form1).GetMethod("SwitchLanguage", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                        .Invoke(f, new object[] { UiLang.En });
+                    System.Windows.Forms.Application.DoEvents();
+                    if (f.Text != Lang.T("app.title")) throw new Exception("After switching to English, title should be " + Lang.T("app.title") + ", actual: " + f.Text);
+                    var topTabsEn = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
+                    var subTabsEn = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
+                    if (topTabsEn.TabPages[0].Text != Lang.T("tab.edit") || topTabsEn.TabPages[1].Text != Lang.T("tab.unpack") ||
+                        topTabsEn.TabPages[2].Text != Lang.T("tab.diag") || topTabsEn.TabPages[3].Text != Lang.T("tab.homeorder") ||
+                        subTabsEn.TabPages[0].Text != Lang.T("tab.basic") || subTabsEn.TabPages[1].Text != Lang.T("tab.lang") ||
+                        subTabsEn.TabPages[2].Text != Lang.T("tab.fields") || subTabsEn.TabPages[3].Text != Lang.T("tab.container"))
+                        throw new Exception("English tab names wrong after language switch");
+                    int labelWEn = (int)typeof(Form1).GetProperty("LabelW", flags).GetValue(f);
+                    if (labelWEn < 60 || labelWEn > 140) throw new Exception("English label column width unreasonable: " + labelWEn);
+                    Lang.Set(UiLang.Zh);
+                    Console.WriteLine("PASS: 顶层四页（完整性诊断、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确；语言切换后英文重建验证通过");
                     return 0;
                 }
                 if (args.Length >= 1 && args[0] == "test-sync-paths")
@@ -669,7 +686,7 @@ class Program
                         var outBox = (System.Windows.Forms.TextBox)F("txtArcOutDir");
                         if (outBox.Text != expectedOut) throw new Exception("解包输出目录未自动更新: " + outBox.Text);
                         var arcLog = ((System.Windows.Forms.TextBox)F("txtArcLog")).Text;
-                        if (!arcLog.Contains("只读解析 NUP 结构"))
+                        if (!arcLog.Contains(Lang.T("log.parse_structure")))
                             throw new Exception("解包页未自动触发读取结构: " + arcLog);
                         typeof(Form1).GetField("arcAutoOutDir", flags).SetValue(f, null);
                         outBox.Text = @"D:\my-custom-extract";
@@ -1018,6 +1035,7 @@ class Program
                 }
                 if (args.Length >= 1 && args[0] == "test-diagnostics")
                 {
+                    Lang.Set(UiLang.Zh);
                     string root = Path.Combine(Path.GetTempPath(), "nup_diag_" + Guid.NewGuid().ToString("N").Substring(0, 8));
                     string src = Path.Combine(root, "src"), healthy = Path.Combine(root, "healthy.nup");
                     string issues = Path.Combine(root, "issues.nup"), issues2 = Path.Combine(root, "issues2.nup");
@@ -1077,12 +1095,12 @@ class Program
                         var rep = NupDiagnostics.Run(healthy);
                         if (rep.FailCount != 0)
                             throw new Exception("健康包不应有 FAIL:\n" + string.Join("\n", rep.Lines));
-                        int shaPass = rep.Items.Count(x => x.Section == "摘要抽查" && x.Level == DiagLevel.Ok);
+                        int shaPass = rep.Items.Count(x => x.Section == Lang.T("diag.sec.digest") && x.Level == DiagLevel.Ok);
                         if (shaPass < 3) throw new Exception("应抽查至少 3 条 file 记录，实际 " + shaPass);
                         if (!rep.Items.Any(x => x.Title.Contains("(1) SeedSwap 名字校验") && x.Level == DiagLevel.Ok) ||
                             !rep.Items.Any(x => x.Title.Contains("(2) 内核 ACID 签名范围校验") && x.Level == DiagLevel.Ok) ||
                             !rep.Items.Any(x => x.Title.Contains("meta TLV 0001") && x.Level == DiagLevel.Ok) ||
-                            !rep.Items.Any(x => x.Title.Contains("16 槽名称与支持语言位完全一致") && x.Level == DiagLevel.Ok))
+                            !rep.Items.Any(x => x.Title.Contains(Lang.T("diag.lang_ok")) && x.Level == DiagLevel.Ok))
                             throw new Exception("健康包关键诊断项缺失或未通过");
                     int detailLines = rep.Lines.Count(l => l.StartsWith("            ") && !l.StartsWith("  ["));
                     if (detailLines < 3) throw new Exception("报告明细行应与 [✗ FAIL] 后正文对齐（12 半角列缩进）");
@@ -1097,16 +1115,16 @@ class Program
                                          ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
                         NupArchive.Pack(src, issues, new PackOptions { Level = 3, Verify = true });
                         var rep2 = NupDiagnostics.Run(issues);
-                        if (!rep2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Fail &&
-                                                 (x.Detail ?? "").Contains("语言 / 掩码")) ||
-                            !rep2.Items.Any(x => x.Title.Contains("有名称但未声明支持") && x.Level == DiagLevel.Warn) ||
+                        if (!rep2.Items.Any(x => x.Title.Contains(Lang.T("diag.lang_declared_no_name_i").Split(':')[0]) && x.Level == DiagLevel.Fail &&
+                                                 (x.Detail ?? "").Contains(Lang.T("tab.lang"))) ||
+                            !rep2.Items.Any(x => x.Title.Contains(Lang.T("diag.lang_named_not_declared_i").Split(':')[0]) && x.Level == DiagLevel.Warn) ||
                             !rep2.Items.Any(x => x.Title.Contains("startup_user_account") && x.Level == DiagLevel.Warn) ||
-                            !rep2.Items.Any(x => x.Title.Contains("内核 ACID 签名范围校验") && x.Level == DiagLevel.Fail) ||
-                            !rep2.Items.Any(x => x.Title.Contains("恢复原始/干净的 NPDM")))
+                            !rep2.Items.Any(x => x.Title.Contains(Lang.T("diag.npdm_check2")) && x.Level == DiagLevel.Fail) ||
+                            !rep2.Items.Any(x => x.Title.Contains(Lang.T("diag.npdm_advice_restore"))))
                             throw new Exception("语言掩码 / NPDM 故障未被正确诊断:\n" + string.Join("\n", rep2.Lines));
-                        var conclusion = rep2.Items.LastOrDefault(x => x.Section == "结论");
-                        if (conclusion == null || !(conclusion.Detail ?? "").Contains("按上方各检查点") ||
-                            (conclusion.Detail ?? "").Contains("若是语言掩码") || (conclusion.Detail ?? "").Contains("若是 NPDM"))
+                        var conclusion = rep2.Items.LastOrDefault(x => x.Section == Lang.T("diag.sec.conclusion"));
+                        if (conclusion == null || !(conclusion.Detail ?? "").Contains(Lang.IsZh ? "按上方各检查点" : "per the recommendations above") ||
+                            (conclusion.Detail ?? "").Contains(Lang.T("tab.lang")) || (conclusion.Detail ?? "").Contains(Lang.T("diag.sec.npdm")))
                             throw new Exception("结论应只提示按检查点处置，不应重复列举故障类型与办法:\n" + string.Join("\n", rep2.Lines));
                         // 决策树另一分支：NPDM 自洽但容器 title_id 体系错位 → 应改容器，不碰 NPDM
                         byte[] selfNpdm = MakeNpdm(0x0100E95004038001UL, 0x0100000000000000UL, 0x0100E9500403FFFFUL);
@@ -1117,8 +1135,8 @@ class Program
                         NupArchive.Pack(src, issues2, new PackOptions { Level = 3, Verify = true });
                         var rep2b = NupDiagnostics.Run(issues2);
                         if (!rep2b.Items.Any(x => x.Title.Contains("(1) SeedSwap 名字校验") && x.Level == DiagLevel.Fail) ||
-                            !rep2b.Items.Any(x => x.Title.Contains("(2) 内核 ACID 签名范围校验") && x.Level == DiagLevel.Ok) ||
-                            !rep2b.Items.Any(x => x.Title.Contains("迁移整套容器 title_id 体系")))
+                            !rep2b.Items.Any(x => x.Title.Contains(Lang.T("diag.npdm_check2")) && x.Level == DiagLevel.Ok) ||
+                            !rep2b.Items.Any(x => x.Title.Contains(Lang.T("diag.npdm_advice_migrate"))))
                             throw new Exception("NPDM 自洽/容器错位分支诊断不正确:\n" + string.Join("\n", rep2b.Lines));
                         uint noDonorMask = NupCore.U32(NupCore.BuildNacp(null, null, "1.0.0", null), 0x302C);
                         if (noDonorMask != 0) throw new Exception("无 donor 且无名字时不应盲开 0xFFFF，实际 0x" + noDonorMask.ToString("X4"));
@@ -1191,7 +1209,7 @@ class Program
                         NupArchive.Pack(src, bad, new PackOptions { Level = 3, Verify = false });
                         bool rejected = false;
                         try { using var arBad = NupArchive.Open(bad); }
-                        catch (Exception ex) when (ex.Message.Contains("不属于同一游戏")) { rejected = true; }
+                        catch (Exception ex) when (ex.Message.Contains(Lang.T("err.update_base_mismatch"))) { rejected = true; }
                         if (!rejected) throw new Exception("真正不同游戏的 DLC 仍应被拒绝");
                         Console.WriteLine("PASS: 真正不同游戏的 update/DLC 仍被正确拦截");
                         return 0;

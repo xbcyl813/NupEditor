@@ -64,3 +64,65 @@ dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- tes
 ## 许可与免责
 
 本项目仅供个人学习与合法拥有的游戏文件维护使用，请勿用于绕过版权保护或分发受版权保护的内容。使用本工具修改文件前请自行备份。
+
+---
+
+# NUP Manager (NupEditor)
+
+A Windows desktop tool for the Nintendo Switch 2 NUP format: reads and writes game metadata with SeedSwap multi-pkg semantics, plus NUP unpacking and game-folder packing. The UI is bilingual (简体中文 / English), switchable from the top toolbar (first launch follows the system language).
+
+## Features
+
+- **Structure-aware metadata editing**: enumerates all pkgs, resolves metadata and install identity by `base / newest / under / addon` role, writes to `newest` by default; supports in-place edits and backing up the original.
+- **Title ID online lookup**: queries the US / GB / JP / HK official Nintendo eShops in parallel for game name, publisher, nsuid, supported languages, and icon; update-patch (`04...`) and DLC (`05...`) IDs automatically fall back to the base game ID.
+- **Local icon copies**: after downloading and preprocessing to a 256×256 JPEG, icons can be saved to the program's `icon/` folder, named after the official English title (colons become `-`, other illegal characters removed, with a space added to prevent word-joining).
+- **Standalone unpack / pack**: unpack selected pkgs to `control / exefs / romfs`, or pack a NUP from a game folder; supports raw / zstd (multi-frame) / LZ4B, per-file SHA-256 re-verification and atomic `.partial` commit; the source folder stays read-only and overrides are applied in memory.
+- **Integrity diagnostics with one-click repair**: read-only checks of container structure and digests, S2E under namespace, NPDM identity double-check, language mask and name consistency, plus file-content digest spot checks; S2E under namespace errors and nameless declared-supported languages get a one-click repair writing a new file (original untouched), and a fix-status line explains per-failure what is auto-fixable and what needs manual handling.
+
+## Requirements
+
+- Windows 10/11 x64
+- [.NET 8 Desktop Runtime x64](https://dotnet.microsoft.com/download/dotnet/8.0)
+
+`ZstdSharp.Port` is a pure-managed dependency; no native libraries or external tools need installing.
+
+## Build
+
+```bash
+dotnet build NupEditor.csproj -c Release
+dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
+```
+
+The single-file artifact is `publish-single\NupEditor.exe` (~760 KB; requires the .NET 8 Desktop Runtime x64).
+
+## Tests
+
+```bash
+dotnet build NupCoreTest/NupCoreTest.csproj -c Release
+dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- test-ui-mode
+```
+
+`NupCoreTest` covers UI layout, icon naming, Title ID derivation, GB store title filtering, metadata read/write, publisher handling, archive pack/unpack, S2E package ownership checks, integrity diagnostics and repair, and folder metadata (12 regression tests); `test-diagnose-file <nup>` also runs a read-only diagnosis on any file.
+
+## Documentation
+
+- [用户使用说明.md](用户使用说明.md): end-user steps and FAQ (bilingual).
+- [使用说明.md](使用说明.md): change log and implementation/verification notes (bilingual).
+
+## Layout
+
+| File | Description |
+|---|---|
+| `Form1.cs` | WinForms main UI, interaction logic, icon-copy saving |
+| `NupCore.cs` | NUP metadata parsing, role determination, NACP/TLV build and write-back |
+| `NupArchive.cs` | NUP container reading, unpack, pack, and verification |
+| `NupDiagnostics.cs` | Read-only integrity diagnostics and S2E under-namespace repair |
+| `TitleIdLookup.cs` | Official eShop lookup, candidate APIs, page parsing |
+| `IconProcessor.cs` | Icon download and 256×256 JPEG preprocessing |
+| `Lang.cs` | Bilingual string tables and language switching |
+| `Program.cs` | Entry point |
+| `NupCoreTest/` | Regression test project |
+
+## License and Disclaimer
+
+For personal study and maintaining legally owned game files only; do not use it to bypass copyright protection or distribute copyrighted content. Back up files before editing with this tool.
