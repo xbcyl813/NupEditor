@@ -91,7 +91,7 @@ namespace NupEditor
             Add("chk.skip_romfs", "跳过 romfs", "Skip romfs");
             Add("chk.verify", "提交前全量复验", "Full re-verify before commit");
             Add("container.leave_empty", "留空 = 不改。改 title_id/version/kind 后程序会自动重算容器 UUID。", "Leave empty to keep.");
-            Add("container.version_hint", "version 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\\n", "e.g. 1.0.12");
+            Add("container.version_hint", "version 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\n", "e.g. 1.0.12 = 0x1000C. Changing it makes HOME think a newer version is installed.\n");
             Add("container.warn", "⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\\n", "⚠ High risk: changing title_id / kind changes the install identity.");
             Add("diag.conclusion_ok", "结论", "No structural fault found; container, identity and sampled digests are all normal");
             Add("diag.conclusion_ok_detail", "静态检查不能替代实机验证；若游戏仍异常，请按 skill 判据检查 exefs 代码或资源层", "A static pass does not guarantee it runs on console; if the game still errors, check exefs code or resources per the skill criteria");
@@ -116,10 +116,10 @@ namespace NupEditor
             Add("diag.fix_done_line", "修复: pkg{0} 0x{1} → 0x{2}", "Repaired: pkg{0} 0x{1} → 0x{2}");
             Add("diag.fix_exists", "输出文件已存在，拒绝覆盖: ", "Repair output already exists: ");
             Add("diag.fix_must_new", "修复必须输出为新文件，不能覆盖源文件", "Repair must output a new file.");
-            Add("diag.fix_new_file", "新文件: {0}", "New file: ");
-            Add("diag.fix_not_base", "pkg{0} 不是 base（或没有 romfs），不是 S1 under 误标", "Not the base pkg.");
-            Add("diag.fix_not_ns04", "pkg{0} 当前命名空间不是 04，不属于本修复范围", "Not a 04... namespace pkg.");
-            Add("diag.fix_payload_changed", "payload 记录 #{0} 发生变化", "Payload changed.");
+            Add("diag.fix_new_file", "新文件: {0}", "New file: {0}");
+            Add("diag.fix_not_base", "pkg{0} 不是 base。", "pkg{0} is not the base.");
+            Add("diag.fix_not_ns04", "pkg{0} 不是 04... 命名空间。", "pkg{0} is not a 04... namespace pkg.");
+            Add("diag.fix_payload_changed", "payload 变化：记录 {0}。", "Payload changed: record {0}.");
             Add("diag.fix_same_id", "目标 Title ID 与当前相同，无需修复", "Title ID unchanged.");
             Add("diag.fix_src_bad", "源文件大小或 TOC SHA-256 不符，请先修复原包", "Source file bad.");
             Add("diag.fix_status", "修复状态：", "Fix status: ");
@@ -181,7 +181,7 @@ namespace NupEditor
             Add("diag.orphans_fix", "SeedSwap 仅从 pkg root 遍历，不影响读取，通常为修复/替换 pkg 后的旧节点残留；如需清理可用「解包 → 压制」重建", "SeedSwap traverses only from pkg roots, so reading is unaffected; usually stale nodes left after pkg repair/replacement; rebuild with \"Unpack → Pack\" to clean up");
             Add("diag.report_file", "══ NUP 完整性诊断（只读） ══", "File: {0}");
             Add("diag.report_header", "file 记录 sha256 与实际 payload 不一致：按 §9 Case F 解包 → 压制重建，并逐文件对比 payload", "══ Integrity report ══");
-            Add("diag.s2e_fix_hint", "可点「修复 S2E under 命名空间」一键生成新文件（原件不动，payload 不变）", "Repair S2E under namespace");
+            Add("diag.s2e_fix_hint", "可点「修复 S2E under 命名空间」一键生成新文件（原件不动，payload 不变）", "Click \"Repair S2E under namespace\" to generate a new file (original untouched, payload unchanged)");
             Add("diag.s2e_none", "S2E under", "No independent S1 under pkg");
             Add("diag.s2e_none_detail", "合并式 S2E 包（走 merged_romfs），不属 §8.1 命名空间错误", "Merged S2E package (uses merged_romfs); not a §8.1 namespace error");
             Add("diag.s2e_ok", "S1 under 层存在: 0x{0}", "S1 under layer present: 0x{0}");
@@ -271,7 +271,7 @@ namespace NupEditor
             Add("err.lang_name_too_long", "语言 {0} 名字过长（上限 511 字节）", "Language {0} name too long (limit 511 bytes).");
             Add("err.lang_pub_label", "语言 {0} 发行商", "Language {0} publisher");
             Add("err.lang_pub_too_long", "语言 {0} 发行商过长（上限 255 字节）", "Language {0} publisher too long (limit 255 bytes).");
-            Add("err.lz4_block_decode", "LZ4 块解码 {0} / {1} 字节", "LZ4 block decode failed.");
+            Add("err.lz4_block_decode", "LZ4 块解码失败：写出 {0}，应为 {1}。", "LZ4 block decode failed: wrote {0}, expected {1}.");
             Add("err.lz4_extent_cache", "LZ4 extent 超过 1 GiB 缓存上限", "LZ4 extent cache bad.");
             Add("err.lz4_literal_len", "LZ4 字面量长度截断", "LZ4 literal length bad.");
             Add("err.lz4_literal_oob", "LZ4 字面量越界", "LZ4 literal out of bounds.");
@@ -281,7 +281,7 @@ namespace NupEditor
             Add("err.lz4_match_offset_trunc", "LZ4 匹配偏移截断", "LZ4 match offset truncated.");
             Add("err.lz4b_block_count", "LZ4B 块数量无效: ", "LZ4B block count bad.");
             Add("err.lz4b_block_offset", "LZ4B 块偏移越界", "LZ4B block offset bad.");
-            Add("err.lz4b_decode", "LZ4B 解码 {0} / {1} 字节", "LZ4B decode failed.");
+            Add("err.lz4b_decode", "LZ4B 解码失败：写出 {0}，应为 {1}。", "LZ4B decode failed: wrote {0}, expected {1}.");
             Add("err.lz4b_header", "LZ4B 头无效", "LZ4B header bad.");
             Add("err.nacp_title_write_failed", "NACP 标题表写入失败（名称或发行商过长）", "NACP title table write failed (name or publisher too long)");
             Add("err.nacp_too_short", "NACP 缓冲区太短", "NACP buffer too short.");
@@ -318,7 +318,7 @@ namespace NupEditor
             Add("err.pkg_romfs_mismatch", "romfs", "pkg romfs mismatch.");
             Add("err.pkg_select_invalid", "解析 NUP 结构", "pkg selection invalid.");
             Add("err.post_write_check", "写入后校验失败（TOC SHA 或文件大小不一致）", "Post-write check failed.");
-            Add("err.post_write_pkg", "写入后 pkg{0} 的 meta 发生非预期变化", "Post-write pkg check failed.");
+            Add("err.post_write_pkg", "写后复验 pkg{0} 失败。", "Post-write pkg {0} check failed.");
             Add("err.post_write_tlv", "写入后 TLV 校验失败", "Post-write TLV check failed.");
             Add("err.post_write_toc", "写入后 TOC 出现非预期改动", "Post-write TOC check failed.");
             Add("err.post_write_uuid", "写入后 UUID 与重算值不一致", "Post-write UUID check failed.");
@@ -586,7 +586,7 @@ namespace NupEditor
             Add("log.write_mode_inplace", "模式: 原地修改（原文件已直接更新，无备份）", "In-place mode: writing original.");
             Add("log.write_size", "大小: {0} 字节 ({1} GB)", "Size: {0} bytes ({1} GB)");
             Add("log.write_target", "写入目标 pkg{0}（{1}），donor NACP={2}…", "Write target: pkg{0} ({1}); NACP source: {2}");
-            Add("log.write_target_line", "  写入目标: pkg{0} ({1})", "Write target: {0}");
+            Add("log.write_target_line", "写入目标: pkg{0}（{1}）", "Write target: pkg{0} ({1})");
             Add("log.write_target_switched", "写入目标已切换: ", "Write target switched.");
             Add("log.zero_npdm", "检测到 NPDM 位于 TLV 0000（非标准 0-based 布局），输出时规范化为 TLV 0001…", "NPDM found at TLV 0000 (non-standard 0-based layout); normalizing to TLV 0001 on output…");
             Add("lookup.all_miss", "  4 个任天堂官方商店均未返回信息", "All stores missed.");
@@ -639,7 +639,7 @@ namespace NupEditor
             Add("msg.icon_undecodable", "包内图标（{0}）无法解码，可选新图片替换", "Package icon ({0}) could not be decoded; pick a new image.");
             Add("msg.invalid_values_apply", "请先选择有效的 NUP 文件", "The following new values are invalid; fix them before applying:\n\n - ");
             Add("msg.invalid_values_pack", "参数校验失败", "The following new values are invalid; fix them before packing:\n\n - ");
-            Add("msg.multi_candidate_note", "若存在多个近似结果，会列出候选供你挑选名称与图标。", "\nThe candidate API may return multiple entries.");
+            Add("msg.multi_candidate_note", "\nThe candidate API may return multiple entries.", "\nThe candidate API may return multiple entries.");
             Add("msg.new_icon", "新图标：原图 → 256×256 JPEG\n质量 Q{0}，{1} KB（上限 128 KB）\n应用时写入 TLV 0003", "New icon: source → 256×256 JPEG\nQuality Q{0}, {1} KB (limit 128 KB)\nWritten to TLV 0003 on apply.");
             Add("msg.no_candidate_info", "候选接口未返回任何可用信息，请手动填写游戏名并选择图标。", "The candidate API returned no usable result.");
             Add("msg.no_candidate_info_short", "候选接口未返回任何可用信息（可手动填写游戏名并选图）", "No candidate info.");
