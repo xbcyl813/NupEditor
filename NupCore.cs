@@ -70,11 +70,11 @@ namespace NupEditor
             Lang.T("lang.ko"), Lang.T("lang.zh-TW"), Lang.T("lang.zh-CN"), Lang.T("lang.pt-BR"),
         };
 
-        // HOME 展示名优先顺序：简中/繁中/英语优先，其次其余有内容的语言槽
-        public static readonly int[] LanguagePreference =
-        {
-            14, 13, 0, 1, 2, 3, 4, 12, 5, 6, 7, 8, 9, 10, 11, 15
-        };
+        // HOME 展示名优先顺序：界面语言对应的名称槽优先（英文界面优先英语槽 0，中文界面优先简中 14 / 繁中 13），
+        // 其次其余有内容的语言槽
+        public static int[] LanguagePreference => Lang.IsZh
+            ? new[] { 14, 13, 0, 1, 2, 3, 4, 12, 5, 6, 7, 8, 9, 10, 11, 15 }
+            : new[] { 0, 1, 2, 3, 4, 12, 14, 13, 5, 6, 7, 8, 9, 10, 11, 15 };
 
         // Complete NACP field table (offsets verified in references/nacp.md).
         public static readonly NacpFieldDef[] NacpFields =
