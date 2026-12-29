@@ -346,7 +346,7 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.0.3  2026-12-27") throw new Exception("程序标题应为「NUP 管理器 v1.0.3  2026-12-27」，实际: " + f.Text);
+                    if (f.Text != "NUP 管理器 v1.0.4  2026-12-29") throw new Exception("程序标题应为「NUP 管理器 v1.0.4  2026-12-29」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
@@ -361,9 +361,14 @@ class Program
                     var suggestOrder = typeof(Form1).GetMethod("SuggestOrderOutputPath",
                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
                     if (suggestOrder == null) throw new Exception("缺少 SuggestOrderOutputPath");
-                    string suggestedOrder = (string)suggestOrder.Invoke(null, new object[] { Path.Combine("C:\\tmp", "Game.nup") });
+                    string suggestedOrder = (string)suggestOrder.Invoke(null, new object[] { Path.Combine("C:\\tmp", "Game.nup"), false });
                     if (suggestedOrder != Path.Combine("C:\\tmp", "Game_reordered.nup"))
                         throw new Exception("重组默认输出后缀应为 _reordered.nup，实际: " + suggestedOrder);
+                    string suggestedToc = (string)suggestOrder.Invoke(null, new object[] { Path.Combine("C:\\tmp", "Game.nup"), true });
+                    if (suggestedToc != Path.Combine("C:\\tmp", "Game_tochdr.nup"))
+                        throw new Exception("TOC 前置默认输出后缀应为 _tochdr.nup，实际: " + suggestedToc);
+                    if (typeof(Form1).GetField("btnOrderToc", flags) == null)
+                        throw new Exception("缺少 TOC 前置修复按钮 btnOrderToc");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
@@ -1912,6 +1917,118 @@ class Program
                 Console.WriteLine(e.Summary);
                 Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}");
                 Console.WriteLine($"耗时: {sw.ElapsedMilliseconds} ms");
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "test-toc-relocate")
+            {
+                string root = Path.Combine(Path.GetTempPath(), "nup_tocreloc_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                string src = Path.Combine(root, "src"), baseNup = Path.Combine(root, "base.nup");
+                string tailNup = Path.Combine(root, "tail.nup"), fixedNup = Path.Combine(root, "tail_tochdr.nup");
+                try
+                {
+                    Directory.CreateDirectory(Path.Combine(src, "base", "exefs"));
+                    Directory.CreateDirectory(Path.Combine(src, "base", "romfs"));
+                    byte[] npdm = new byte[0x300];
+                    System.Text.Encoding.ASCII.GetBytes("META").CopyTo(npdm, 0);
+                    BitConverter.GetBytes(0x80u).CopyTo(npdm, 0x70);
+                    BitConverter.GetBytes(0x40u).CopyTo(npdm, 0x74);
+                    BitConverter.GetBytes(0xC0u).CopyTo(npdm, 0x78);
+                    BitConverter.GetBytes(0x240u).CopyTo(npdm, 0x7C);
+                    System.Text.Encoding.ASCII.GetBytes("ACI0").CopyTo(npdm, 0x80);
+                    BitConverter.GetBytes(0x0100E95004038000UL).CopyTo(npdm, 0x90);
+                    System.Text.Encoding.ASCII.GetBytes("ACID").CopyTo(npdm, 0x2C0);
+                    BitConverter.GetBytes(0x0100000000000000UL).CopyTo(npdm, 0x2D0);
+                    BitConverter.GetBytes(0x0100E9500403FFFFUL).CopyTo(npdm, 0x2D8);
+                    byte[] nacp = new byte[0x4000];
+                    BitConverter.GetBytes(0x0001u).CopyTo(nacp, 0x302C);
+                    nacp[0x3025] = 1;
+                    System.Text.Encoding.UTF8.GetBytes("1.0.0").CopyTo(nacp, 0x3060);
+                    System.Text.Encoding.UTF8.GetBytes("TOC Test").CopyTo(nacp, 0);
+                    File.WriteAllBytes(Path.Combine(src, "base", "exefs", "main.npdm"), npdm);
+                    File.WriteAllBytes(Path.Combine(src, "base", "romfs", "payload.bin"),
+                        Enumerable.Range(0, 4096).Select(i => (byte)(i * 13)).ToArray());
+                    string meta = "[[" + 1 + ",\"" + Convert.ToBase64String(npdm) + "\"],[" + 2 + ",\"" + Convert.ToBase64String(nacp) + "\"]]";
+                    File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                        "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"0100E95004038000\",\"version\":69632,\"kind\":0,\"flags\":0,\"metadata\":" + meta + "}]}");
+                    NupArchive.Pack(src, baseNup, new PackOptions { Level = 3, Verify = true });
+
+                    var bi = NupCore.Inspect(baseNup);
+                    ulong blobOff = BitConverter.ToUInt64(bi.Sb, 0x38);
+                    byte[] toc = bi.Toc;
+                    long payloadLen = bi.Size - (long)blobOff;
+                    long newTocOff = (long)blobOff + payloadLen;
+                    byte[] gap = new byte[blobOff - 0x80UL];
+                    Array.Copy(toc, 0, gap, 0, Math.Min(gap.Length, toc.Length));
+                    byte[] tsb = (byte[])bi.Sb.Clone();
+                    NupCore.PutU64(tsb, 0x08, (ulong)newTocOff);
+                    NupCore.PutU64(tsb, 0x40, (ulong)(newTocOff + toc.Length));
+                    using (var fo = File.Create(tailNup))
+                    {
+                        fo.Write(tsb);
+                        fo.Write(gap);
+                        using (var fi = File.OpenRead(baseNup))
+                        {
+                            fi.Position = (long)blobOff;
+                            fi.CopyTo(fo);
+                        }
+                        fo.Write(toc);
+                    }
+                    var ti = NupCore.Inspect(tailNup);
+                    if (!ti.SizeOk || !ti.TocShaOk || ti.TocOffset != (ulong)newTocOff)
+                        throw new Exception("合成尾部 TOC 包无效");
+
+                    var drep = NupDiagnostics.Run(tailNup);
+                    if (drep.FailCount != 0 || !drep.Items.Any(x => x.Level == DiagLevel.Warn && x.Title.Contains("TOC 不在标准位置")))
+                        throw new Exception("尾部 TOC 应触发诊断 WARN 且无 FAIL:\n" + string.Join("\n", drep.Lines));
+                    var e0 = NupHomeOrder.Estimate(tailNup);
+                    if (!e0.CanRelocateToc || e0.NeedsReorder)
+                        throw new Exception("尾部 TOC 包应可轻量修复且无需游戏重组");
+                    var p0 = NupTocRelocate.Inspect(tailNup);
+                    if (!p0.Needed || !p0.CanRelocate || p0.NewSize != newTocOff)
+                        throw new Exception("TOC 前置预分析错误");
+
+                    NupTocRelocate.Relocate(tailNup, fixedNup);
+                    var fi2 = NupCore.Inspect(fixedNup);
+                    if (new FileInfo(fixedNup).Length != newTocOff || !fi2.SizeOk || !fi2.TocShaOk ||
+                        fi2.TocOffset != 0x80 || BitConverter.ToUInt64(fi2.Sb, 0x38) != blobOff ||
+                        !fi2.Uuid.SequenceEqual(ti.Uuid) || !fi2.Toc.AsSpan().SequenceEqual(toc))
+                        throw new Exception("TOC 前置输出 superblock / TOC / UUID 不符");
+                    var d2 = NupDiagnostics.Run(fixedNup);
+                    if (d2.FailCount != 0 || d2.Items.Any(x => x.Level == DiagLevel.Warn && x.Title.Contains("TOC 不在标准位置")))
+                        throw new Exception("修复后不应再有 TOC 位置 WARN:\n" + string.Join("\n", d2.Lines));
+                    if (NupHomeOrder.Estimate(fixedNup).CanRelocateToc)
+                        throw new Exception("修复后 CanRelocateToc 应为 false");
+                    using (var a = File.OpenRead(tailNup)) using (var b = File.OpenRead(fixedNup))
+                    {
+                        a.Position = (long)blobOff; b.Position = (long)blobOff;
+                        byte[] ba = new byte[1 << 16], bb = new byte[1 << 16];
+                        long rem = newTocOff - (long)blobOff;
+                        while (rem > 0)
+                        {
+                            int cnt = (int)Math.Min(ba.Length, rem);
+                            if (a.Read(ba, 0, cnt) != cnt || b.Read(bb, 0, cnt) != cnt || !ba.AsSpan(0, cnt).SequenceEqual(bb.AsSpan(0, cnt)))
+                                throw new Exception("payload 逐字节不一致");
+                            rem -= cnt;
+                        }
+                    }
+                    // 头部空间不足时应拒绝轻量修复
+                    byte[] tsb2 = (byte[])tsb.Clone();
+                    NupCore.PutU64(tsb2, 0x38, 0x90UL);
+                    string tightNup = Path.Combine(root, "tight.nup");
+                    using (var fo = File.Create(tightNup))
+                    {
+                        fo.Write(tsb2);
+                        using (var fi = File.OpenRead(tailNup)) { fi.Position = 0x80; fi.CopyTo(fo); }
+                    }
+                    var tightPlan = NupTocRelocate.Inspect(tightNup);
+                    if (tightPlan.CanRelocate || string.IsNullOrEmpty(tightPlan.Reason))
+                        throw new Exception("头部空间不足应拒绝轻量 TOC 前置");
+
+                    Console.WriteLine($"PASS: 尾部 TOC 诊断 WARN + 轻量前置修复（{toc.Length} B TOC 搬到 0x80，" +
+                        $"{newTocOff - (long)blobOff} B payload 逐字节一致，sb.file_size={newTocOff}）");
+                }
+                finally { try { Directory.Delete(root, true); } catch { } }
                 return 0;
             }
 

@@ -11,6 +11,7 @@
     <Compile Include="../NupDiagnostics.cs" Link="NupDiagnostics.cs" />
     <Compile Include="../NupArchive.cs" Link="NupArchive.cs" />
     <Compile Include="../NupHomeOrder.cs" Link="NupHomeOrder.cs" />
+    <Compile Include="../NupTocRelocate.cs" Link="NupTocRelocate.cs" />
     <Compile Include="../IconProcessor.cs" Link="IconProcessor.cs" />
     <Compile Include="../TitleIdLookup.cs" Link="TitleIdLookup.cs" />
     <Compile Include="../Form1.cs" Link="Form1.cs" />

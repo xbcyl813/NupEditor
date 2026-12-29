@@ -112,6 +112,19 @@ namespace NupEditor
                 Add(r, DiagLevel.Ok, "容器", "目录树 / extent / pkg 归属完整校验",
                     $"{ar.Packages.Count} pkg，{ar.Files.Count} 条文件记录，未压缩总量 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB" +
                     (ar.SharedFileNodes > 0 ? $"；{ar.SharedFileNodes} 个文件节点被多目录共享（更新包去重复用，正常）" : ""));
+                if (info.TocOffset != 0x80UL)
+                {
+                    bool tail = info.TocOffset + info.TocSize == (ulong)info.Size;
+                    bool canReloc = tail && 0x80UL + info.TocSize <= ar.BlobOffset;
+                    Add(r, DiagLevel.Warn, "容器", "TOC 不在标准位置（MTP 流式安装风险）",
+                        $"toc_off={info.TocOffset:N0}（标准 128），toc_size={info.TocSize:N0}，blob_off={ar.BlobOffset:N0}" +
+                        (tail ? "，TOC 位于文件尾部" : "") +
+                        "。SeedSwap 通过 MTP 流式安装时先读 TOC 会把读取位置推到该偏移，位于其前的 code/control 数据无法注册 stream cache，" +
+                        "可能报 'A code/control range was read before the stream cache was ready'。" +
+                        (canReloc
+                            ? "可在「游戏文件重组」页点「TOC 前置修复」轻量另存新文件（payload 逐字节不动，原件只读）。"
+                            : "建议「解包 → 压制」重建标准头部 TOC 布局。"));
+                }
                 if (ar.OrphanDirs > 0 || ar.OrphanFiles > 0 || ar.UnusedSlots > 0)
                     Add(r, DiagLevel.Warn, "容器", "TOC 含未引用节点（冗余，非故障）",
                         $"{ar.OrphanDirs} 个未引用目录、{ar.OrphanFiles} 条未引用文件记录、{ar.UnusedSlots} 个未使用子项槽；" +

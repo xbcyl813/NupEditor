@@ -98,7 +98,7 @@ public partial class Form1 : Form
     private RichTextBox txtOrderReport = null;
     private bool orderInConclusion = false, orderConclusionWarn = false;
     private Font orderStatusNormalFont = null, orderStatusBoldFont = null;
-    private Button btnOrderRun = null, btnOrderCancel = null;
+    private Button btnOrderRun = null, btnOrderToc = null, btnOrderCancel = null;
     private ProgressBar orderProgress = null;
     private Label orderStatus = null;
     private CancellationTokenSource orderCts = null;
@@ -107,7 +107,7 @@ public partial class Form1 : Form
 
     public Form1()
     {
-        Text = "NUP 管理器 v1.0.3  2026-12-27";
+        Text = "NUP 管理器 v1.0.4  2026-12-29";
         StartPosition = FormStartPosition.CenterScreen;
         // DPI 策略：DpiUnawareGdiScaled（csproj）+ AutoScaleMode.None。
         // 程序始终按 96 DPI 逻辑坐标布局，Windows 对整个窗口做等比 GDI 缩放，
@@ -1169,7 +1169,7 @@ public partial class Form1 : Form
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        AddStack(stack, MakeLabel("打开 NUP 后自动判断文件结构并估算重组增容（只读，不读游戏内容）。若 SeedSwap 安装时会走回退路线，建议先在 PC 上重组以省下 Switch 2 主机上的双倍空间；原件始终只读。", true), 22);
+        AddStack(stack, MakeLabel("打开 NUP 后自动判断文件结构并估算重组增容（只读，不读游戏内容）。若 SeedSwap 安装时会走回退路线，建议先在 PC 上重组以省下 Switch 2 主机上的双倍空间；若 TOC 位于文件尾部导致流式安装失败，可单独执行「TOC 前置修复」。原件始终只读。", true), 30);
         AddStack(stack, MakeRow("NUP 文件:", out txtOrderNup, "选择要检查 / 重组的 nup 文件…",
             MakeButton("浏览…", 82, (s, e) =>
             {
@@ -1214,8 +1214,10 @@ public partial class Form1 : Form
         };
         btnOrderRun = MakeButton("重组并复验（另存新文件）", 190, (s, e) => RunOrderReorder());
         btnOrderRun.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
+        btnOrderToc = MakeButton("TOC 前置修复（另存新文件）", 190, (s, e) => RunOrderTocRelocate());
         btnOrderCancel = MakeButton("取消", 72, (s, e) => orderCts?.Cancel());
         actionBar.Controls.Add(btnOrderRun);
+        actionBar.Controls.Add(btnOrderToc);
         actionBar.Controls.Add(btnOrderCancel);
         bar.Controls.Add(actionBar, 1, 0);
         AddStack(stack, bar, RowH + 8);
@@ -1244,11 +1246,11 @@ public partial class Form1 : Form
         return page;
     }
 
-    private static string SuggestOrderOutputPath(string src)
+    private static string SuggestOrderOutputPath(string src, bool tocOnly = false)
     {
         string dir = Path.GetDirectoryName(Path.GetFullPath(src));
         string stem = Path.GetFileNameWithoutExtension(src);
-        return Path.Combine(dir, stem + "_reordered.nup");
+        return Path.Combine(dir, stem + (tocOnly ? "_tochdr.nup" : "_reordered.nup"));
     }
 
     private void SuggestOrderOutput()
@@ -1256,9 +1258,14 @@ public partial class Form1 : Form
         if (txtOrderOut == null) return;
         string src = txtOrderNup?.Text?.Trim();
         if (string.IsNullOrEmpty(src) || !File.Exists(src)) return;
-        string want = SuggestOrderOutputPath(src);
-        if (orderAutoOut == null || txtOrderOut.ForeColor == Color.Gray ||
-            string.IsNullOrWhiteSpace(txtOrderOut.Text) || txtOrderOut.Text.Contains("…"))
+        bool tocOnly = lastOrderEstimate != null && lastOrderEstimate.CanRelocateToc &&
+            !lastOrderEstimate.NeedsReorder &&
+            lastOrderEstimate.SourcePath == Path.GetFullPath(src);
+        string want = SuggestOrderOutputPath(src, tocOnly);
+        bool untouched = orderAutoOut == null || txtOrderOut.ForeColor == Color.Gray ||
+            string.IsNullOrWhiteSpace(txtOrderOut.Text) || txtOrderOut.Text.Contains("…") ||
+            string.Equals(txtOrderOut.Text, orderAutoOut, StringComparison.OrdinalIgnoreCase);
+        if (want != orderAutoOut && untouched)
         {
             txtOrderOut.Text = want;
             txtOrderOut.ForeColor = SystemColors.WindowText;
@@ -1340,7 +1347,7 @@ public partial class Form1 : Form
         if (orderProgress.InvokeRequired) { BeginInvoke(new Action<int, string>(SetOrderProgress), pct, msg); return; }
         orderProgress.Value = Math.Max(0, Math.Min(100, pct));
         if (!string.IsNullOrEmpty(msg)) orderStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
-        bool warn = msg != null && msg.StartsWith("建议进行游戏文件重组", StringComparison.Ordinal);
+        bool warn = msg != null && (msg.StartsWith("建议进行游戏文件重组", StringComparison.Ordinal) || msg.Contains("建议 TOC 前置"));
         bool ok = msg != null && msg.StartsWith("不需要文件重组", StringComparison.Ordinal);
         orderStatus.ForeColor = warn ? Color.FromArgb(165, 78, 0) : ok ? Color.FromArgb(0, 118, 54) : SystemColors.ControlText;
         if (orderStatusNormalFont == null) { orderStatusNormalFont = orderStatus.Font; orderStatusBoldFont = new Font(orderStatus.Font, FontStyle.Bold); }
@@ -1371,7 +1378,8 @@ public partial class Form1 : Form
                     foreach (var l in est.Lines) AppendOrder(l);
                     SetOrderProgress(100, est.AdviceShort + (est.NeedsReorder
                         ? "：预计增量 " + est.Delta.ToString("+#,##0;-#,##0;0") + " B"
-                        : "，SeedSwap 可直接安装"));
+                        : est.CanRelocateToc ? "" : "，SeedSwap 可直接安装"));
+                    SuggestOrderOutput();
                     UpdateModeUi();
                 }));
             }
@@ -1444,6 +1452,63 @@ public partial class Form1 : Form
             catch (Exception ex)
             {
                 BeginInvoke(new Action(() => { AppendOrder("重组失败: " + ex.Message); SetOrderProgress(0, "重组失败"); }));
+            }
+            finally { BeginInvoke(new Action(() => { busy = false; orderCts = null; SetBusy(false); UpdateModeUi(); })); }
+        }, token);
+    }
+
+    private void RunOrderTocRelocate()
+    {
+        string src = txtOrderNup?.Text?.Trim();
+        string dst = txtOrderOut?.Text?.Trim();
+        if (string.IsNullOrEmpty(src) || !File.Exists(src))
+        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "TOC 前置修复", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (string.IsNullOrEmpty(dst))
+        { MessageBox.Show(this, "请指定输出路径", "TOC 前置修复", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
+        { MessageBox.Show(this, "输出路径不能与源文件相同；修复只输出新文件，原件不动。", "TOC 前置修复", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        if (busy) return;
+        var est = lastOrderEstimate;
+        if (est == null || est.SourcePath != Path.GetFullPath(src) || !est.CanRelocateToc)
+        { MessageBox.Show(this, "当前文件不需要或不支持 TOC 前置修复。", "TOC 前置修复", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (File.Exists(dst))
+        { MessageBox.Show(this, "输出文件已存在，请先换一个路径（不会覆盖已有文件）。", "TOC 前置修复", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+
+        string msg = $"即将执行 TOC 前置修复并另存为新文件：\r\n{dst}\r\n\r\n" +
+            $"仅把 TOC（{est.TocSize:N0} B）搬到 0x80，同步修正 sb.toc_off 与 sb.file_size；payload 逐字节不动。\r\n" +
+            $"当前: {est.SourceSize / 1e9:F2} GB → 输出: {(est.SourceSize - est.TocSize) / 1e9:F2} GB\r\n\r\n" +
+            "原件全程只读；完成后全量复验 TOC SHA-256、UUID、结构与 payload SHA-256。继续？";
+        if (MessageBox.Show(this, msg, "确认 TOC 前置修复", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+        busy = true;
+        orderCts = new CancellationTokenSource();
+        SetBusy(true);
+        txtOrderReport.Clear();
+        orderInConclusion = false;
+        foreach (var l in NupTocRelocate.Inspect(src).Lines) AppendOrder(l);
+        AppendOrder("══ 开始 TOC 前置修复 ══");
+        SetOrderProgress(0, "写入新文件…");
+        var token = orderCts.Token;
+        Task.Run(() =>
+        {
+            try
+            {
+                NupTocRelocate.Relocate(src, dst,
+                    new Progress<string>(m => AppendOrder("  " + m)),
+                    new Progress<int>(p => SetOrderProgress(p)), token);
+                BeginInvoke(new Action(() =>
+                {
+                    AppendOrder("OK — 已完成并复验通过：" + dst);
+                    SetOrderProgress(100, "完成：" + dst);
+                }));
+            }
+            catch (OperationCanceledException)
+            {
+                BeginInvoke(new Action(() => { AppendOrder("已取消，临时文件已清理"); SetOrderProgress(0, "已取消"); }));
+            }
+            catch (Exception ex)
+            {
+                BeginInvoke(new Action(() => { AppendOrder("TOC 前置修复失败: " + ex.Message); SetOrderProgress(0, "修复失败"); }));
             }
             finally { BeginInvoke(new Action(() => { busy = false; orderCts = null; SetBusy(false); UpdateModeUi(); })); }
         }, token);
@@ -1828,12 +1893,15 @@ public partial class Form1 : Form
         if (btnDiagFix != null) btnDiagFix.Enabled = !busy && lastDiagReport != null && lastDiagReport.CanFixS2eUnder;
         if (btnDiagCancel != null) btnDiagCancel.Enabled = busy && diagCts != null;
         bool orderPathOk = txtOrderNup != null && !string.IsNullOrWhiteSpace(txtOrderNup.Text) && File.Exists(txtOrderNup.Text);
-        if (btnOrderRun != null) btnOrderRun.Enabled = !busy && orderPathOk && lastOrderEstimate != null &&
-            lastOrderEstimate.NeedsReorder && lastOrderEstimate.Monotonic &&
-            lastOrderEstimate.SourcePath == Path.GetFullPath(txtOrderNup.Text) &&
-            !string.Equals(Path.GetFullPath(txtOrderNup.Text),
-                string.IsNullOrWhiteSpace(txtOrderOut?.Text) ? "" : Path.GetFullPath(txtOrderOut.Text),
-                StringComparison.OrdinalIgnoreCase);
+        bool orderOutOk = orderPathOk && !string.Equals(Path.GetFullPath(txtOrderNup.Text),
+            string.IsNullOrWhiteSpace(txtOrderOut?.Text) ? "" : Path.GetFullPath(txtOrderOut.Text),
+            StringComparison.OrdinalIgnoreCase);
+        bool orderEstOk = orderPathOk && lastOrderEstimate != null &&
+            lastOrderEstimate.SourcePath == Path.GetFullPath(txtOrderNup.Text);
+        if (btnOrderRun != null) btnOrderRun.Enabled = !busy && orderOutOk && orderEstOk &&
+            lastOrderEstimate.NeedsReorder && lastOrderEstimate.Monotonic;
+        if (btnOrderToc != null) btnOrderToc.Enabled = !busy && orderOutOk && orderEstOk &&
+            lastOrderEstimate.CanRelocateToc;
         if (btnOrderCancel != null) btnOrderCancel.Enabled = busy && orderCts != null;
         SyncOutputForMode();
     }

@@ -26,6 +26,9 @@ namespace NupEditor
         public long SourceSize;
         public long BlobOffset;
         public long TocOffset;
+        public long TocSize;
+        public bool TailToc;        // non-0x80 TOC placed as the trailing block
+        public bool CanRelocateToc; // lightweight TOC-to-0x80 relocation is possible
         public long HomeTargetLimit;    // base + add-on HOME logical RomFS size
         public long ExpansionBytes;     // pure payload bytes added by expanding shared extents
         public long EstimatedNewSize;   // byte-exact predicted new file size
@@ -245,6 +248,9 @@ namespace NupEditor
             }
             bool origMonotonic = origBackwards == 0 && origMaxGap <= OrderedGap;
             bool needsReorder = titles.Count > 1 && !origMonotonic;
+            bool tailToc = info.TocOffset != 0x80UL &&
+                           info.TocOffset + info.TocSize == (ulong)ar.Size;
+            bool canRelocateToc = tailToc && 0x80UL + info.TocSize <= ar.BlobOffset;
 
             var est = new HomeOrderEstimate
             {
@@ -252,6 +258,9 @@ namespace NupEditor
                 SourceSize = ar.Size,
                 BlobOffset = (long)ar.BlobOffset,
                 TocOffset = (long)info.TocOffset,
+                TocSize = (long)info.TocSize,
+                TailToc = tailToc,
+                CanRelocateToc = canRelocateToc,
                 HomeTargetLimit = (long)homeLimit,
                 ExpansionBytes = expansion,
                 EstimatedNewSize = (long)plan.NewSize,
@@ -270,6 +279,7 @@ namespace NupEditor
                 TitleSummaries = titleSummaries.ToArray(),
             };
             if (needsReorder) est.AdviceShort = "建议进行游戏文件重组";
+            else if (canRelocateToc) est.AdviceShort = "不需要文件重组；TOC 位于尾部，建议 TOC 前置修复";
             else est.AdviceShort = "不需要文件重组";
 
             est.Lines.Add("══ 游戏文件重组分析（只读，原件未动）══");
@@ -300,6 +310,14 @@ namespace NupEditor
             {
                 est.Lines.Add("【结论】不需要文件重组");
                 est.Lines.Add("该 NUP 的游戏与 DLC 数据已按 HOME 顺序排列，SeedSwap 可直接串流安装，不会走回退路线。");
+            }
+            if (canRelocateToc)
+            {
+                est.Lines.Add("");
+                est.Lines.Add($"【附加提示】TOC 位于文件尾部（toc_off={info.TocOffset:N0}，长度 {info.TocSize:N0} B），" +
+                    "SeedSwap 经 MTP 流式安装时先读尾部 TOC 会使 code/control 数据落在读取位置之前，" +
+                    "可能报 'A code/control range was read before the stream cache was ready'。");
+                est.Lines.Add("虽然不需要游戏文件重组，但可点「TOC 前置修复」轻量另存新文件：仅把 TOC 搬到 0x80，payload 逐字节不动，原件只读。");
             }
             est.Lines.Add("────────────────────────────────────────");
             plan.Estimate = est;

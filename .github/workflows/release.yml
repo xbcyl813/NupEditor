@@ -43,7 +43,8 @@ jobs:
             'test-publisher',
             'test-zero-npdm',
             'test-packed-nacp',
-            'test-long-version'
+            'test-long-version',
+            'test-toc-relocate'
           )
           foreach ($t in $tests) {
             Write-Host "==> $t"
