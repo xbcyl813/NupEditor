@@ -108,7 +108,7 @@ public partial class Form1 : Form
 
     public Form1()
     {
-        Text = "NUP 管理器 v1.0.5  2026-12-29";
+        Text = "NUP 管理器 v1.0.4  2026-12-29";
         StartPosition = FormStartPosition.CenterScreen;
         // DPI 策略：DpiUnawareGdiScaled（csproj）+ AutoScaleMode.None。
         // 程序始终按 96 DPI 逻辑坐标布局，Windows 对整个窗口做等比 GDI 缩放，

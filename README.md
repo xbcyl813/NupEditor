@@ -4,7 +4,7 @@
 
 面向 Nintendo Switch 2 NUP 格式的 Windows 桌面工具，支持按 SeedSwap 多 pkg 语义读取与回写游戏元数据，以及 NUP 解包与游戏文件夹压制。
 
-窗口标题为「NUP 管理器 v1.0.5  2026-12-29」，程序集与可执行文件名为 `NupEditor.exe`。
+窗口标题为「NUP 管理器 v1.0.4  2026-12-29」，程序集与可执行文件名为 `NupEditor.exe`。
 
 ## 功能
 
@@ -14,7 +14,7 @@
 - **独立解包 / 压制**：按 pkg 勾选解包为 `control / exefs / romfs`，或从游戏文件夹压制 NUP；支持 raw / zstd（含多帧）/ LZ4B，逐文件 SHA-256 复验与 `.partial` 原子提交；压制时源文件夹只读，覆盖内容在内存中完成。
 - **完整性诊断与一键修复**：只读检查容器结构与摘要、TOC 位置（尾部 TOC 触发 MTP 流式安装风险告警）、S2E under 命名空间、NPDM 身份双校验、语言掩码与名称一致性，并抽查文件内容摘要；检测到 S2E under 命名空间错误时可一键输出修复后的新文件（原件不动）。
 - **游戏文件重组（v1.03 引入）**：独立顶层页，只读估算并按 SeedSwap `OrderedSink` 的 HOME 单调顺序重排物理块，使带 DLC / Switch 2 Edition 的 NUP 可零 `romfs.bin.part` 直装、避免主机端重组占用双倍空间；另存与文件夹压制前自动预分析并询问是否重组，支持取消与失败降级告知，原件始终只读。
-- **TOC 前置修复（v1.0.4 引入，v1.0.5 移入「完整性诊断」页）**：针对 TOC 被追加到文件尾部导致 SeedSwap MTP 流式安装报 `A code/control range was read before the stream cache was ready` 的布局，在完整性诊断完成后提供独立轻量操作：只把 TOC 搬到 `0x80`、同步 `sb.toc_off` 与 `sb.file_size`，payload 逐字节不动、无需整包重排；默认输出 `<原文件名>_tochdr.nup`，输出后全量复验 TOC SHA-256 / UUID / 结构与 payload SHA-256 并自动复验新文件，原件始终只读。
+- **TOC 前置修复（v1.0.4，「完整性诊断」页）**：针对 TOC 被追加到文件尾部导致 SeedSwap MTP 流式安装报 `A code/control range was read before the stream cache was ready` 的布局，在完整性诊断完成后提供独立轻量操作：只把 TOC 搬到 `0x80`、同步 `sb.toc_off` 与 `sb.file_size`，payload 逐字节不动、无需整包重排；默认输出 `<原文件名>_tochdr.nup`，输出后全量复验 TOC SHA-256 / UUID / 结构与 payload SHA-256 并自动复验新文件，原件始终只读。
 
 ## 运行要求
 
@@ -30,7 +30,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-单文件版产物为 `publish-single\NupEditor.exe`（v1.0.5 的 GitHub Release 自动编译产物为 802,627 B / 约 784 KB，SHA256 `2d078323dcd5afe51ef481acbbc2f88d9ff3e37b89973abd258ae281a8e7fada`；需已安装 .NET 8 Desktop Runtime x64）。
+单文件版产物为 `publish-single\NupEditor.exe`（v1.0.4 的 GitHub Release 产物为 803,045 B / 约 784 KB，SHA256 `7ceb0dae70fd67c0ff9b81ec3a1d3253729c525c47045d13e3d49b45db0883b3`；需已安装 .NET 8 Desktop Runtime x64）。
 
 ### GitHub Release 自动构建
 
