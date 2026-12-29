@@ -7,9 +7,9 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
-    <AssemblyTitle>NUP 管理器 v1.0.4  2026-12-29</AssemblyTitle>
-    <Product>NUP 管理器 v1.0.4  2026-12-29</Product>
-    <Version>1.0.4</Version>
+    <AssemblyTitle>NUP 管理器 v1.0.5  2026-12-29</AssemblyTitle>
+    <Product>NUP 管理器 v1.0.5  2026-12-29</Product>
+    <Version>1.0.5</Version>
     <ApplicationHighDpiMode>DpiUnawareGdiScaled</ApplicationHighDpiMode>
   </PropertyGroup>
 

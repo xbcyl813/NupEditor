@@ -346,7 +346,7 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.0.4  2026-12-29") throw new Exception("程序标题应为「NUP 管理器 v1.0.4  2026-12-29」，实际: " + f.Text);
+                    if (f.Text != "NUP 管理器 v1.0.5  2026-12-29") throw new Exception("程序标题应为「NUP 管理器 v1.0.5  2026-12-29」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
@@ -367,8 +367,17 @@ class Program
                     string suggestedToc = (string)suggestOrder.Invoke(null, new object[] { Path.Combine("C:\\tmp", "Game.nup"), true });
                     if (suggestedToc != Path.Combine("C:\\tmp", "Game_tochdr.nup"))
                         throw new Exception("TOC 前置默认输出后缀应为 _tochdr.nup，实际: " + suggestedToc);
-                    if (typeof(Form1).GetField("btnOrderToc", flags) == null)
-                        throw new Exception("缺少 TOC 前置修复按钮 btnOrderToc");
+                    if (typeof(Form1).GetField("btnDiagToc", flags) == null)
+                        throw new Exception("缺少 TOC 前置修复按钮 btnDiagToc");
+                    if (typeof(Form1).GetField("btnOrderToc", flags) != null)
+                        throw new Exception("TOC 前置修复按钮不应再位于游戏文件重组页");
+                    bool InTab(Control c, TabPage page)
+                    {
+                        for (var p = c.Parent; p != null; p = p.Parent) if (ReferenceEquals(p, page)) return true;
+                        return false;
+                    }
+                    if (!InTab((Control)F("btnDiagToc"), topTabs.TabPages[2]))
+                        throw new Exception("TOC 前置修复按钮应位于「完整性诊断」页");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
@@ -453,8 +462,9 @@ class Program
                         throw new Exception("「信息修改/压制nup」内部应含 4 个子页（完整性诊断已独立为顶层页）");
                     if (((System.Windows.Forms.Button)F("btnDiagRun")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagToc")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
-                        throw new Exception("完整性诊断顶层页初始按钮状态不正确（未选文件时仅报告区可见）");
+                        throw new Exception("完整性诊断顶层页初始按钮状态不正确（未诊断时修复按钮应禁用）");
                     if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
                     foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport", "txtOrderReport" })

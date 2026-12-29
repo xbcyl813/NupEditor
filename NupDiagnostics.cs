@@ -122,7 +122,7 @@ namespace NupEditor
                         "。SeedSwap 通过 MTP 流式安装时先读 TOC 会把读取位置推到该偏移，位于其前的 code/control 数据无法注册 stream cache，" +
                         "可能报 'A code/control range was read before the stream cache was ready'。" +
                         (canReloc
-                            ? "可在「游戏文件重组」页点「TOC 前置修复」轻量另存新文件（payload 逐字节不动，原件只读）。"
+                            ? "诊断完成后可在「完整性诊断」页点「TOC 前置修复（另存新文件）」轻量修复（payload 逐字节不动，原件只读）。"
                             : "建议「解包 → 压制」重建标准头部 TOC 布局。"));
                 }
                 if (ar.OrphanDirs > 0 || ar.OrphanFiles > 0 || ar.UnusedSlots > 0)

@@ -279,7 +279,7 @@ namespace NupEditor
                 TitleSummaries = titleSummaries.ToArray(),
             };
             if (needsReorder) est.AdviceShort = "建议进行游戏文件重组";
-            else if (canRelocateToc) est.AdviceShort = "不需要文件重组；TOC 位于尾部，建议 TOC 前置修复";
+            else if (canRelocateToc) est.AdviceShort = "不需要文件重组；建议 TOC 前置修复（见「完整性诊断」页）";
             else est.AdviceShort = "不需要文件重组";
 
             est.Lines.Add("══ 游戏文件重组分析（只读，原件未动）══");
@@ -317,7 +317,7 @@ namespace NupEditor
                 est.Lines.Add($"【附加提示】TOC 位于文件尾部（toc_off={info.TocOffset:N0}，长度 {info.TocSize:N0} B），" +
                     "SeedSwap 经 MTP 流式安装时先读尾部 TOC 会使 code/control 数据落在读取位置之前，" +
                     "可能报 'A code/control range was read before the stream cache was ready'。");
-                est.Lines.Add("虽然不需要游戏文件重组，但可点「TOC 前置修复」轻量另存新文件：仅把 TOC 搬到 0x80，payload 逐字节不动，原件只读。");
+                est.Lines.Add("可到「完整性诊断」页点「TOC 前置修复（另存新文件）」轻量处理：仅把 TOC 搬到 0x80，payload 逐字节不动，原件只读。");
             }
             est.Lines.Add("────────────────────────────────────────");
             plan.Estimate = est;

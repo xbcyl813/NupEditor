@@ -4,7 +4,7 @@ English | [简体中文](README.md)
 
 A Windows desktop tool for the Nintendo Switch 2 NUP format. It reads and rewrites game metadata according to SeedSwap's multi-pkg semantics, and supports extracting and packing NUP archives.
 
-The window title is `NUP 管理器 v1.0.4  2026-12-29`; the assembly and executable are named `NupEditor.exe`.
+The window title is `NUP 管理器 v1.0.5  2026-12-29`; the assembly and executable are named `NupEditor.exe`.
 
 ## Features
 
@@ -14,7 +14,7 @@ The window title is `NUP 管理器 v1.0.4  2026-12-29`; the assembly and executa
 - **Standalone extract / pack**: Extract selected pkgs into `control / exefs / romfs`, or pack a game folder back into a NUP. Supports raw / zstd (including multi-frame) / LZ4B, per-file SHA-256 verification and `.partial` atomic commits. Source folders are read-only while packing; override content is handled in memory.
 - **Integrity diagnostics and one-click repair**: Read-only checks of container structure and digests, TOC placement (a tail TOC triggers an MTP streaming risk warning), S2E `under` namespace, NPDM identity cross-checks, language mask and title consistency, plus sampled file digest verification. When an S2E `under` namespace error is detected, a repaired copy can be written in one click (the original file is never modified).
 - **Game file reordering (introduced in v1.03)**: A dedicated top-level tab that estimates read-only and reorders physical blocks into HOME monotonic order as expected by SeedSwap's `OrderedSink`, allowing NUPs with DLC / Switch 2 Edition to install directly without `romfs.bin.part` fallback and avoiding double storage usage on the console. Save-as and folder packing automatically pre-analyze and prompt before reordering, with cancel support and clear degraded-mode notices; source files are always read-only.
-- **Lightweight TOC relocation (introduced in v1.0.4)**: For dumps whose TOC was appended to the end of the file, causing SeedSwap MTP streaming installs to fail with `A code/control range was read before the stream cache was ready`, the Game File Reordering tab offers a separate lightweight action: move only the TOC to `0x80` and update `sb.toc_off` / `sb.file_size`, leaving every payload byte untouched with no full reordering. It pre-analyzes before writing and verifies the TOC SHA-256, UUID, structure and full payload SHA-256 afterwards; source files are always read-only.
+- **Lightweight TOC relocation (introduced in v1.0.4, moved to the Integrity Diagnostics tab in v1.0.5)**: For dumps whose TOC was appended to the end of the file, causing SeedSwap MTP streaming installs to fail with `A code/control range was read before the stream cache was ready`, the Integrity Diagnostics tab enables a separate lightweight action once diagnostics finish: move only the TOC to `0x80` and update `sb.toc_off` / `sb.file_size`, leaving every payload byte untouched with no full reordering. It defaults to `<name>_tochdr.nup`, verifies the TOC SHA-256, UUID, structure and full payload SHA-256 afterwards, and re-diagnoses the new file automatically; source files are always read-only.
 
 ## Requirements
 
@@ -30,7 +30,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-The single-file output is `publish-single\NupEditor.exe` (the v1.0.4 automated GitHub Release build is 802,627 B / ~784 KB, SHA256 `60724bbffa31619a45e22a0406157d0320a8b17311163dd022a8bdc50144d801`; requires .NET 8 Desktop Runtime x64 to be installed).
+The single-file output is `publish-single\NupEditor.exe` (the v1.0.4 automated GitHub Release build is 802,627 B / ~784 KB, SHA256 `60724bbffa31619a45e22a0406157d0320a8b17311163dd022a8bdc50144d801`; for v1.0.5 and later, see the corresponding Release build summary; requires .NET 8 Desktop Runtime x64 to be installed).
 
 ### Automated GitHub Release builds
 
