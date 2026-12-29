@@ -30,7 +30,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-单文件版产物为 `publish-single\NupEditor.exe`（v1.0.4 的 GitHub Release 产物为 803,045 B / 约 784 KB，SHA256 `7ceb0dae70fd67c0ff9b81ec3a1d3253729c525c47045d13e3d49b45db0883b3`；需已安装 .NET 8 Desktop Runtime x64）。
+单文件版产物为 `publish-single\NupEditor.exe`（v1.0.4 的 GitHub Release 产物为 802,627 B / 约 784 KB，SHA256 `bf05d9f7e7e2f18f1a10a77f5f9f44bc7bb9e051b20124035ed87331b1e28899`；需已安装 .NET 8 Desktop Runtime x64）。
 
 ### GitHub Release 自动构建
 
