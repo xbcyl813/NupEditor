@@ -12,7 +12,7 @@
 - **Title ID 联网查询**：并行查询 US / GB / JP / HK 四个任天堂官方 eShop，获取游戏名、发行商、nsuid、支持语言与图标；更新补丁（`04...`）与 DLC（`05...`）ID 自动回退到对应游戏本体 ID 查询。
 - **本地图标副本**：联网下载并预处理为 256×256 JPEG 后，可同步保存到程序目录 `icon/`，文件名取官方英文名（冒号替换为 `-`，其余非法字符删除并防粘连补空格）。
 - **独立解包 / 压制**：按 pkg 勾选解包为 `control / exefs / romfs`，或从游戏文件夹压制 NUP；支持 raw / zstd（含多帧）/ LZ4B，逐文件 SHA-256 复验与 `.partial` 原子提交；压制时源文件夹只读，覆盖内容在内存中完成。
-- **完整性诊断与一键修复**：只读检查容器结构与摘要、TOC 位置（尾部 TOC 判为 FAIL 并明确指出会导致 MTP 流式安装失败）、S2E under 命名空间、NPDM 身份双校验、语言掩码与名称一致性，并抽查文件内容摘要；检测到 S2E under 命名空间错误时可一键输出修复后的新文件（原件不动）。
+- **完整性诊断与一键修复**：只读检查容器结构与摘要、TOC 位置（尾部 TOC 判为 FAIL 并明确指出会导致 MTP 流式安装失败）、S2E under 命名空间、NPDM 身份双校验、语言掩码与名称一致性；「全量 SHA-256 校验」为默认不勾选的可选项，勾选后逐文件核对实际数据与记录摘要（大包需数分钟），可提前拦下 SeedSwap 安装时的 checksum/damaged 故障；检测到 S2E under 命名空间错误时可一键输出修复后的新文件（原件不动）。
 - **游戏文件重组（v1.03 引入）**：独立顶层页，只读估算并按 SeedSwap `OrderedSink` 的 HOME 单调顺序重排物理块，使带 DLC / Switch 2 Edition 的 NUP 可零 `romfs.bin.part` 直装、避免主机端重组占用双倍空间；另存与文件夹压制前自动预分析并询问是否重组，支持取消与失败降级告知，原件始终只读。
 - **TOC 前置修复（v1.0.4，「完整性诊断」页）**：针对 TOC 被追加到文件尾部导致 SeedSwap MTP 流式安装报 `A code/control range was read before the stream cache was ready` 的布局，在完整性诊断完成后提供独立轻量操作：只把 TOC 搬到 `0x80`、同步 `sb.toc_off` 与 `sb.file_size`，payload 逐字节不动、无需整包重排；默认输出 `<原文件名>_tochdr.nup`，输出后全量复验 TOC SHA-256 / UUID / 结构与 payload SHA-256 并自动复验新文件，原件始终只读。
 

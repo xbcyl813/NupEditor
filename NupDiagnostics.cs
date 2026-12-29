@@ -69,10 +69,17 @@ namespace NupEditor
             r.Items.Add(new DiagItem { Level = level, Section = section, Title = title, Detail = detail });
         }
 
-        private static byte[] Sha256(Stream src)
+        private static byte[] Sha256(Stream src, CancellationToken ct = default)
         {
-            using var sha = SHA256.Create();
-            return sha.ComputeHash(src);
+            using var sha = System.Security.Cryptography.IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            byte[] buf = new byte[8 << 20]; // 8 MiB：大包全量校验时避免 ComputeHash(Stream) 的 4 KiB 小块读取
+            int n;
+            while ((n = src.Read(buf, 0, buf.Length)) > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                sha.AppendData(buf, 0, n);
+            }
+            return sha.GetHashAndReset();
         }
 
         private static string Hex(byte[] b) => b == null ? "" : BitConverter.ToString(b).Replace("-", "").ToLowerInvariant();
@@ -83,9 +90,9 @@ namespace NupEditor
             return Encoding.ASCII.GetString(d, off, len);
         }
 
-        // 只读完整性诊断：容器基础 / S2E under / NPDM 身份 / 语言掩码 / 文件记录 SHA 抽查
+        // 只读完整性诊断：容器基础 / S2E under / NPDM 身份 / 语言掩码 / 可选全量 SHA-256 校验
         public static DiagReport Run(string path, IProgress<string> log = null,
-            IProgress<int> pct = null, CancellationToken ct = default)
+            IProgress<int> pct = null, CancellationToken ct = default, bool fullSha = false)
         {
             var r = new DiagReport { Path = Path.GetFullPath(path) };
             log?.Report("读取 superblock / TOC…");
@@ -164,7 +171,7 @@ namespace NupEditor
                 pct?.Report(55);
                 CheckLanguageMask(r, resolved);
                 pct?.Report(70);
-                CheckFileShas(r, ar, ct, log);
+                CheckFileShas(r, ar, ct, log, pct, fullSha);
                 pct?.Report(95);
             }
 
@@ -175,7 +182,10 @@ namespace NupEditor
                 ? "其中 TOC 位于文件尾部会导致 SeedSwap MTP 流式安装失败；诊断完成后请点本页「TOC 前置修复（另存新文件）」处理。"
                 : "";
             if (r.FailCount == 0 && warnChecks == 0)
-                Add(r, DiagLevel.Ok, "结论", "未发现结构性故障；容器、身份与抽查摘要均正常",
+                Add(r, DiagLevel.Ok, "结论",
+                    fullSha ? "未发现结构性故障；容器、身份与全量 SHA-256 摘要均正常"
+                            : "未发现结构性故障；容器、身份与结构检查均正常（未启用全量 SHA-256 校验）",
+                    (fullSha ? "" : "如需逐文件核对实际数据与记录摘要，请勾选诊断页「全量 SHA-256 校验」后重新诊断；") +
                     "静态检查不能替代实机验证；若游戏仍异常，请按 skill 判据检查 exefs 代码或资源层");
             else if (r.CanFixS2eUnder && r.FailCount == 1 && warnChecks == 0)
                 Add(r, DiagLevel.Info, "结论", "仅发现 S2E under 命名空间错误，可点「修复 S2E under 命名空间」输出新文件（原件不动）");
@@ -372,44 +382,62 @@ namespace NupEditor
         }
 
         // §6 收尾校验第 3 条：抽查 ≥3 条 file 记录的实际解压数据 SHA-256
-        private static void CheckFileShas(DiagReport r, NupArchive ar, CancellationToken ct, IProgress<string> log)
+        private static void CheckFileShas(DiagReport r, NupArchive ar, CancellationToken ct,
+            IProgress<string> log, IProgress<int> pct, bool fullSha)
         {
             int n = ar.Files.Count;
-            if (n == 0) { Add(r, DiagLevel.Info, "摘要抽查", "归档中没有文件记录"); return; }
-            var picked = new List<int>();
-            void Pick(int i) { if (i >= 0 && i < n && !picked.Contains(i)) picked.Add(i); }
-            Pick(0); Pick(n / 2); Pick(n - 1);
-            if (picked.Count < 3) for (int i = 0; picked.Count < 3 && i < n; i++) Pick(i);
+            if (n == 0) { Add(r, DiagLevel.Info, "文件摘要", "归档中没有文件记录"); return; }
+            if (!fullSha)
+            {
+                Add(r, DiagLevel.Info, "文件摘要", "未启用全量 SHA-256 校验（默认不勾选）",
+                    "如需逐文件核对实际数据与文件记录摘要，请勾选诊断页「全量 SHA-256 校验」后重新诊断；" +
+                    "SeedSwap 安装时会逐文件校验摘要，损坏文件会报 'fails its checksum: the dump is damaged'");
+                pct?.Report(95);
+                return;
+            }
+
             int bad = 0;
-            foreach (int idx in picked)
+            long checkedBytes = 0;
+            for (int idx = 0; idx < n; idx++)
             {
                 ct.ThrowIfCancellationRequested();
                 var f = ar.Files[idx];
-                log?.Report($"抽查文件记录 #{idx}（{f.Size:N0} B，codec={f.Codec}）…");
+                log?.Report($"全量 SHA-256 校验 #{idx + 1}/{n}（{f.Name}，{f.Size:N0} B，codec={f.Codec}）…");
                 bool ok;
+                byte[] actual = null;
                 try
                 {
                     using var s = ar.OpenFile(idx);
-                    byte[] sha = Sha256(s);
-                    ok = f.Sha != null && sha.SequenceEqual(f.Sha);
+                    actual = Sha256(s, ct);
+                    ok = f.Sha != null && actual.SequenceEqual(f.Sha);
                 }
                 catch (Exception ex)
                 {
                     ok = false;
-                    Add(r, DiagLevel.Fail, "摘要抽查", $"文件 #{idx} 解压失败",
+                    Add(r, DiagLevel.Fail, "全量摘要", $"文件 #{idx}（{f.Name}）读取/解压失败",
                         ex.Message + "\n建议「解包 → 压制」重建容器，并逐文件对比 payload 或重新获取干净来源");
                     bad++;
                     continue;
                 }
-                Add(r, ok ? DiagLevel.Ok : DiagLevel.Fail, "摘要抽查",
-                    $"文件 #{idx} size={f.Size:N0} codec={f.Codec}",
-                    ok ? $"sha={Hex(f.Sha).Substring(0, Math.Min(16, Hex(f.Sha).Length))}… 吻合"
-                       : $"实际 sha 与记录 sha={Hex(f.Sha)} 不符");
-                if (!ok) bad++;
+                checkedBytes += (long)f.Size;
+                if (!ok)
+                {
+                    Add(r, DiagLevel.Fail, "全量摘要",
+                        $"文件 #{idx}（{f.Name}）size={f.Size:N0} codec={f.Codec} 摘要不符",
+                        $"记录 sha={Hex(f.Sha)}\n实际 sha={Hex(actual)}\n" +
+                        "SeedSwap 安装此文件时会报 'fails its checksum: the dump is damaged'；" +
+                        "可在同 title 的旧版本包中查找同名同大小且记录/实际 SHA 均吻合的完好副本做定点替换，否则需重新获取干净来源后压制");
+                    bad++;
+                }
+                pct?.Report(70 + (int)(25.0 * (idx + 1) / n));
             }
-            if (bad > 0)
-                Add(r, DiagLevel.Fail, "摘要抽查", $"{bad}/{picked.Count} 条记录摘要不符",
-                    "file 记录 sha256 与实际 payload 不一致：按 §9 Case F 解包 → 压制重建，并逐文件对比 payload");
+            if (bad == 0)
+                Add(r, DiagLevel.Ok, "全量摘要", $"全部 {n} 条文件记录 SHA-256 与实际数据吻合",
+                    $"已逐文件校验 {checkedBytes:N0} 字节（含 codec 1/2 解压流）");
+            else
+                Add(r, DiagLevel.Info, "全量摘要", $"{bad}/{n} 条文件记录摘要不符（明细见上方各 FAIL）",
+                    "file 记录 sha256 与实际 payload 不一致：按 §9 Case F 解包 → 压制重建，或用同 SHA 完好副本定点替换并全量复验");
+            pct?.Report(95);
         }
 
         private static void BuildLines(DiagReport r)

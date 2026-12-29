@@ -88,6 +88,7 @@ public partial class Form1 : Form
     private TextBox txtDiagNup = null;
     private TextBox txtDiagReport = null;
     private Button btnDiagRun = null, btnDiagFix = null, btnDiagToc = null, btnDiagCancel = null;
+    private CheckBox chkDiagFullSha = null;
     private ProgressBar diagProgress = null;
     private Label diagStatus = null;
     private CancellationTokenSource diagCts = null;
@@ -1101,7 +1102,7 @@ public partial class Form1 : Form
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        AddStack(stack, MakeLabel("只读检查：容器 / TOC 位置 / S2E under 命名空间 / NPDM 身份 / 语言掩码 / 文件摘要抽查；修复只输出新文件，原件不动。", true), 28);
+        AddStack(stack, MakeLabel("只读检查：容器 / TOC 位置 / S2E under 命名空间 / NPDM 身份 / 语言掩码 / 可选全量 SHA-256 校验；修复只输出新文件，原件不动。", true), 28);
         AddStack(stack, MakeRow("NUP 文件:", out txtDiagNup, "选择要诊断的 nup 文件…",
             MakeButton("浏览…", 82, (s, e) =>
             {
@@ -1143,6 +1144,20 @@ public partial class Form1 : Form
         actionBar.Controls.Add(btnDiagCancel);
         bar.Controls.Add(actionBar, 1, 0);
         AddStack(stack, bar, RowH + 8);
+
+        // 全量 SHA-256 校验选项：默认不勾选，大包逐文件校验需要数分钟
+        var optRow = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false, Margin = Padding.Empty,
+        };
+        chkDiagFullSha = new CheckBox
+        {
+            Text = "全量 SHA-256 校验（逐文件核对实际数据与记录摘要；大包需数分钟，默认不勾选）",
+            AutoSize = true, Checked = false, Margin = Padding.Empty,
+        };
+        optRow.Controls.Add(chkDiagFullSha);
+        AddStack(stack, optRow, 30);
 
         // 诊断报告区占满剩余高度（黑底只读）
         var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
@@ -1493,9 +1508,10 @@ public partial class Form1 : Form
         lastDiagReport = null;
         lastTocPlan = null;
         diagCts = new CancellationTokenSource();
+        bool fullSha = chkDiagFullSha != null && chkDiagFullSha.Checked;
         SetBusy(true);
         txtDiagReport.Clear();
-        SetDiagProgress(0, "诊断中…");
+        SetDiagProgress(0, fullSha ? "诊断中（全量 SHA-256 校验）…" : "诊断中…");
         Task.Run(() =>
         {
             try
@@ -1503,7 +1519,7 @@ public partial class Form1 : Form
                 var report = NupDiagnostics.Run(path,
                     new Progress<string>(m => AppendDiag("  " + m)),
                     new Progress<int>(p => SetDiagProgress(p)),
-                    diagCts.Token);
+                    diagCts.Token, fullSha);
                 TocRelocatePlan tocPlan = null;
                 try { tocPlan = NupTocRelocate.Inspect(path); } catch { /* 诊断本身已给出结论，TOC 预检失败不影响报告 */ }
                 BeginInvoke(new Action(() =>
@@ -1905,6 +1921,7 @@ public partial class Form1 : Form
             lastTocPlan != null && lastTocPlan.CanRelocate &&
             lastTocPlan.SourcePath == Path.GetFullPath(lastDiagReport.Path);
         if (btnDiagCancel != null) btnDiagCancel.Enabled = busy && diagCts != null;
+        if (chkDiagFullSha != null) chkDiagFullSha.Enabled = !busy;
         bool orderPathOk = txtOrderNup != null && !string.IsNullOrWhiteSpace(txtOrderNup.Text) && File.Exists(txtOrderNup.Text);
         bool orderOutOk = orderPathOk && !string.Equals(Path.GetFullPath(txtOrderNup.Text),
             string.IsNullOrWhiteSpace(txtOrderOut?.Text) ? "" : Path.GetFullPath(txtOrderOut.Text),

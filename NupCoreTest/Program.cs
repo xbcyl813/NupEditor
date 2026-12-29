@@ -378,6 +378,11 @@ class Program
                     }
                     if (!InTab((Control)F("btnDiagToc"), topTabs.TabPages[2]))
                         throw new Exception("TOC 前置修复按钮应位于「完整性诊断」页");
+                    var chkFullSha = (System.Windows.Forms.CheckBox)F("chkDiagFullSha");
+                    if (!InTab(chkFullSha, topTabs.TabPages[2]))
+                        throw new Exception("全量 SHA-256 校验选项应位于「完整性诊断」页");
+                    if (chkFullSha.Checked)
+                        throw new Exception("全量 SHA-256 校验默认不应勾选");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
@@ -1037,6 +1042,7 @@ class Program
                     string src = Path.Combine(root, "src"), healthy = Path.Combine(root, "healthy.nup");
                     string issues = Path.Combine(root, "issues.nup"), issues2 = Path.Combine(root, "issues2.nup");
                     string bad = Path.Combine(root, "bad.nup");
+                    string corrupt = Path.Combine(root, "corrupt.nup");
                     string fixedNup = Path.Combine(root, "bad_s2efix.nup");
                     try
                     {
@@ -1092,8 +1098,13 @@ class Program
                         var rep = NupDiagnostics.Run(healthy);
                         if (rep.FailCount != 0)
                             throw new Exception("健康包不应有 FAIL:\n" + string.Join("\n", rep.Lines));
-                        int shaPass = rep.Items.Count(x => x.Section == "摘要抽查" && x.Level == DiagLevel.Ok);
-                        if (shaPass < 3) throw new Exception("应抽查至少 3 条 file 记录，实际 " + shaPass);
+                        int shaPass = rep.Items.Count(x => x.Section == "全量摘要" && x.Level == DiagLevel.Ok);
+                        if (shaPass != 0 || !rep.Items.Any(x => x.Section == "文件摘要" && x.Title.Contains("未启用全量 SHA-256 校验")))
+                            throw new Exception("默认不应抽查摘要，应提示未启用全量 SHA-256 校验:\n" + string.Join("\n", rep.Lines));
+                        var repFull = NupDiagnostics.Run(healthy, fullSha: true);
+                        if (repFull.FailCount != 0 ||
+                            !repFull.Items.Any(x => x.Section == "全量摘要" && x.Level == DiagLevel.Ok && x.Title.Contains("全部")))
+                            throw new Exception("全量 SHA-256 校验健康包应全部通过:\n" + string.Join("\n", repFull.Lines));
                         if (!rep.Items.Any(x => x.Title.Contains("(1) SeedSwap 名字校验") && x.Level == DiagLevel.Ok) ||
                             !rep.Items.Any(x => x.Title.Contains("(2) 内核 ACID 签名范围校验") && x.Level == DiagLevel.Ok) ||
                             !rep.Items.Any(x => x.Title.Contains("meta TLV 0001") && x.Level == DiagLevel.Ok) ||
@@ -1101,7 +1112,38 @@ class Program
                             throw new Exception("健康包关键诊断项缺失或未通过");
                     int detailLines = rep.Lines.Count(l => l.StartsWith("            ") && !l.StartsWith("  ["));
                     if (detailLines < 3) throw new Exception("报告明细行应与 [✗ FAIL] 后正文对齐（12 半角列缩进）");
-                        Console.WriteLine($"PASS: 健康包诊断 0 FAIL / {rep.WarnCount} WARN，摘要抽查 {shaPass} 条，NPDM 双校验 + 0001 一致 + 语言掩码一致");
+                        Console.WriteLine($"PASS: 健康包诊断 0 FAIL / {rep.WarnCount} WARN，默认不抽查摘要，可选全量 SHA-256 校验通过，NPDM 双校验 + 0001 一致 + 语言掩码一致");
+
+                        // 场景 1b：全量 SHA-256 校验选项能检出旧抽查漏掉的损坏文件（模拟 SF6 #11）
+                        File.Copy(healthy, corrupt, true);
+                        int badIdx; long badOff;
+                        using (var ar = NupArchive.Open(corrupt))
+                        {
+                            int fileCount = ar.Files.Count;
+                            var victim = Enumerable.Range(0, fileCount)
+                                .FirstOrDefault(i => i != 0 && i != fileCount / 2 && i != fileCount - 1 &&
+                                                     ar.Files[i].Size > 64);
+                            if (victim == 0) throw new Exception("合成包缺少可篡改的文件用于全量校验测试");
+                            badIdx = victim;
+                            badOff = (long)ar.Files[victim].Offset;
+                        }
+                        using (var fs = new FileStream(corrupt, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            fs.Position = badOff + 3;
+                            int b = fs.ReadByte();
+                            fs.Position = badOff + 3;
+                            fs.WriteByte((byte)(b ^ 0xFF));
+                        }
+                        var repOff = NupDiagnostics.Run(corrupt);
+                        if (repOff.FailCount != 0)
+                            throw new Exception("未勾选全量校验时不应因篡改 payload 报 FAIL:\n" + string.Join("\n", repOff.Lines));
+                        var repOn = NupDiagnostics.Run(corrupt, fullSha: true);
+                        if (!repOn.Items.Any(x => x.Section == "全量摘要" && x.Level == DiagLevel.Fail &&
+                                x.Title.Contains($"文件 #{badIdx}")) ||
+                            !repOn.Items.Any(x => x.Section == "全量摘要" && x.Level == DiagLevel.Info &&
+                                x.Title.Contains("1/")))
+                            throw new Exception("全量 SHA-256 校验未检出损坏文件 #" + badIdx + ":\n" + string.Join("\n", repOn.Lines));
+                        Console.WriteLine($"PASS: 全量 SHA-256 校验选项（默认关闭不抽查；勾选后精确检出篡改的文件 #{badIdx}）");
 
                         // 场景 2：语言掩码盲开 0xFFFF + startup=0 + NPDM 自相矛盾（ACI0 越出 ACID 范围）
                         byte[] badNacp = MakeNacp(0xFFFE, 0, (0, "Only English"));
@@ -1215,7 +1257,9 @@ class Program
                 }
                 if (args.Length >= 2 && args[0] == "test-diagnose-file")
                 {
-                    var rep = NupDiagnostics.Run(args[1], new SyncProgress<string>(m => Console.WriteLine("  " + m)));
+                    bool fullSha = args.Any(a => a == "--full-sha");
+                    string diagPath = args.Skip(1).First(a => a != "--full-sha");
+                    var rep = NupDiagnostics.Run(diagPath, new SyncProgress<string>(m => Console.WriteLine("  " + m)), fullSha: fullSha);
                     foreach (var line in rep.Lines) Console.WriteLine(line);
                     return 0;
                 }
