@@ -35,8 +35,8 @@ namespace NupEditor
         public ulong S2eUnderExpectedId, S2eUnderCurrentId;
         public bool CanFixS2eUnder => S2eUnderFixPkg >= 0;
 
-        public int FailCount => Items.Count(x => x.Level == DiagLevel.Fail);
-        public int WarnCount => Items.Count(x => x.Level == DiagLevel.Warn);
+        public int FailCount => Items.Count(x => x.Level == DiagLevel.Fail && x.Section != "结论");
+        public int WarnCount => Items.Count(x => x.Level == DiagLevel.Warn && x.Section != "结论");
         public List<string> Lines = new List<string>();
     }
 
@@ -116,11 +116,14 @@ namespace NupEditor
                 {
                     bool tail = info.TocOffset + info.TocSize == (ulong)info.Size;
                     bool canReloc = tail && 0x80UL + info.TocSize <= ar.BlobOffset;
-                    Add(r, DiagLevel.Warn, "容器", "TOC 不在标准位置（MTP 流式安装风险）",
+                    Add(r, tail ? DiagLevel.Fail : DiagLevel.Warn, "容器",
+                        tail ? "TOC 位于文件尾部（导致 SeedSwap MTP 流式安装失败）" : "TOC 不在标准位置（MTP 流式安装风险）",
                         $"toc_off={info.TocOffset:N0}（标准 128），toc_size={info.TocSize:N0}，blob_off={ar.BlobOffset:N0}" +
                         (tail ? "，TOC 位于文件尾部" : "") +
                         "。SeedSwap 通过 MTP 流式安装时先读 TOC 会把读取位置推到该偏移，位于其前的 code/control 数据无法注册 stream cache，" +
-                        "可能报 'A code/control range was read before the stream cache was ready'。" +
+                        (tail
+                            ? "会报 'A code/control range was read before the stream cache was ready'，游戏无法完成安装。"
+                            : "可能报 'A code/control range was read before the stream cache was ready'。") +
                         (canReloc
                             ? "诊断完成后可在「完整性诊断」页点「TOC 前置修复（另存新文件）」轻量修复（payload 逐字节不动，原件只读）。"
                             : "建议「解包 → 压制」重建标准头部 TOC 布局。"));
@@ -165,14 +168,23 @@ namespace NupEditor
                 pct?.Report(95);
             }
 
-            if (r.FailCount == 0)
+            int warnChecks = r.WarnCount;
+            bool tocIssue = r.Items.Any(x => x.Level == DiagLevel.Fail &&
+                x.Title.StartsWith("TOC 位于文件尾部", StringComparison.Ordinal));
+            string tocAdvice = tocIssue
+                ? "其中 TOC 位于文件尾部会导致 SeedSwap MTP 流式安装失败；诊断完成后请点本页「TOC 前置修复（另存新文件）」处理。"
+                : "";
+            if (r.FailCount == 0 && warnChecks == 0)
                 Add(r, DiagLevel.Ok, "结论", "未发现结构性故障；容器、身份与抽查摘要均正常",
                     "静态检查不能替代实机验证；若游戏仍异常，请按 skill 判据检查 exefs 代码或资源层");
-            else if (r.CanFixS2eUnder && r.FailCount == 1)
+            else if (r.CanFixS2eUnder && r.FailCount == 1 && warnChecks == 0)
                 Add(r, DiagLevel.Info, "结论", "仅发现 S2E under 命名空间错误，可点「修复 S2E under 命名空间」输出新文件（原件不动）");
+            else if (r.FailCount == 0)
+                Add(r, DiagLevel.Warn, "结论", $"发现 {warnChecks} 项需关注的问题（0 FAIL / {warnChecks} WARN），诊断未全部通过",
+                    tocAdvice + "请按上方各检查点给出的处置建议逐项处理；诊断页为只读，不会自动改写文件");
             else
-                Add(r, DiagLevel.Warn, "结论", "存在需要处理的异常项",
-                    "请按上方各检查点给出的处置建议逐项处理；诊断页为只读，不会自动改写文件");
+                Add(r, DiagLevel.Warn, "结论", $"存在 {r.FailCount} 项结构性/兼容性故障，游戏可能无法正常安装或启动",
+                    tocAdvice + "请按上方各检查点给出的处置建议逐项处理；诊断页为只读，不会自动改写文件");
 
             pct?.Report(100);
             BuildLines(r);

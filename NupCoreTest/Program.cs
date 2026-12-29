@@ -1989,8 +1989,13 @@ class Program
                         throw new Exception("合成尾部 TOC 包无效");
 
                     var drep = NupDiagnostics.Run(tailNup);
-                    if (drep.FailCount != 0 || !drep.Items.Any(x => x.Level == DiagLevel.Warn && x.Title.Contains("TOC 不在标准位置")))
-                        throw new Exception("尾部 TOC 应触发诊断 WARN 且无 FAIL:\n" + string.Join("\n", drep.Lines));
+                    if (drep.FailCount != 1 || !drep.Items.Any(x => x.Level == DiagLevel.Fail && x.Title.Contains("TOC 位于文件尾部")))
+                        throw new Exception("尾部 TOC 应触发诊断 FAIL:\n" + string.Join("\n", drep.Lines));
+                    var dConc = drep.Items.LastOrDefault(x => x.Section == "结论");
+                    if (dConc == null || dConc.Level == DiagLevel.Ok ||
+                        !(dConc.Detail ?? "").Contains("TOC 前置修复") ||
+                        !(dConc.Title ?? "").Contains("故障"))
+                        throw new Exception("含尾部 TOC 故障的结论不得判 PASS，且应指向 TOC 前置修复:\n" + string.Join("\n", drep.Lines));
                     var e0 = NupHomeOrder.Estimate(tailNup);
                     if (!e0.CanRelocateToc || e0.NeedsReorder)
                         throw new Exception("尾部 TOC 包应可轻量修复且无需游戏重组");
@@ -2005,8 +2010,10 @@ class Program
                         !fi2.Uuid.SequenceEqual(ti.Uuid) || !fi2.Toc.AsSpan().SequenceEqual(toc))
                         throw new Exception("TOC 前置输出 superblock / TOC / UUID 不符");
                     var d2 = NupDiagnostics.Run(fixedNup);
-                    if (d2.FailCount != 0 || d2.Items.Any(x => x.Level == DiagLevel.Warn && x.Title.Contains("TOC 不在标准位置")))
-                        throw new Exception("修复后不应再有 TOC 位置 WARN:\n" + string.Join("\n", d2.Lines));
+                    if (d2.FailCount != 0 || d2.WarnCount != 0 ||
+                        d2.Items.Any(x => x.Title.Contains("TOC 位于文件尾部") || x.Title.Contains("TOC 不在标准位置")) ||
+                        !(d2.Items.LastOrDefault(x => x.Section == "结论")?.Title ?? "").Contains("未发现结构性故障"))
+                        throw new Exception("修复后不应再有 TOC 位置故障，结论应为 PASS:\n" + string.Join("\n", d2.Lines));
                     if (NupHomeOrder.Estimate(fixedNup).CanRelocateToc)
                         throw new Exception("修复后 CanRelocateToc 应为 false");
                     using (var a = File.OpenRead(tailNup)) using (var b = File.OpenRead(fixedNup))
@@ -2035,7 +2042,7 @@ class Program
                     if (tightPlan.CanRelocate || string.IsNullOrEmpty(tightPlan.Reason))
                         throw new Exception("头部空间不足应拒绝轻量 TOC 前置");
 
-                    Console.WriteLine($"PASS: 尾部 TOC 诊断 WARN + 轻量前置修复（{toc.Length} B TOC 搬到 0x80，" +
+                    Console.WriteLine($"PASS: 尾部 TOC 诊断 FAIL + 结论非 PASS + 轻量前置修复（{toc.Length} B TOC 搬到 0x80，" +
                         $"{newTocOff - (long)blobOff} B payload 逐字节一致，sb.file_size={newTocOff}）");
                 }
                 finally { try { Directory.Delete(root, true); } catch { } }
