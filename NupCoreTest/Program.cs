@@ -2683,6 +2683,14 @@ class Program
                             throw new Exception("合法 NSO0 段头应报 OK:\n" + string.Join("\n", repSf6.Lines));
                         if (repSf6.VersionZeroPkgs.Count != 1 || repSf6.SuggestedDisplayVersion != "1.0.17")
                             throw new Exception("version 0 修复建议字段应保留（HOME 显示异常时仍可一键修）");
+                        // 绿色 PASS（0 FAIL / 0 WARN）但存在条件性可选修复时，▶ 提示不得写成「本页有可用修复」
+                        var cleanOpt = Build(0, 1, 1u, "1.0.17", 1);
+                        var repClean = NupDiagnostics.Run(cleanOpt.Nup);
+                        if (repClean.FailCount != 0 || repClean.WarnCount != 0 || !repClean.HasRepairAction ||
+                            repClean.VersionZeroPkgs.Count != 1 ||
+                            !(repClean.Items.LastOrDefault(x => x.Section == "结论")?.Detail ?? "").Contains("▶ 本页有可选修复（未发现故障") ||
+                            (repClean.Items.LastOrDefault(x => x.Section == "结论")?.Detail ?? "").Contains("▶ 本页有可用修复"))
+                            throw new Exception("绿色 PASS 但存在条件性可选修复时，▶ 提示应明确区分「可选、非故障」:\n" + string.Join("\n", repClean.Lines));
                         // 反向：无显示版本的 pkg.version=0 仅影响 HOME 版本显示/更新提示，不影响安装与启动，降 WARN 而非 FAIL
                         var noVer = Build(0, 1, 0x7FF, "", 1);
                         var repNoVer = NupDiagnostics.Run(noVer.Nup);

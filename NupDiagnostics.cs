@@ -206,8 +206,14 @@ namespace NupEditor
             r.HasRepairAction = tocRelocatable || r.CanFixS2eUnder ||
                 (r.VersionZeroPkgs.Count > 0 && NupSurgicalFix.IsDisplayVersion(r.SuggestedDisplayVersion)) ||
                 r.NeedStartupUserFix || r.NeedChineseLangBits || r.NeedNacpFix;
+            // 绿色 PASS（0 FAIL / 0 WARN）时，HasRepairAction 只可能来自 INFO 级条件性可选修复
+            //（HOME 版本显示、存档/缓存容量或中文语言位），提示语必须显式区分「非故障、按需处理」，
+            // 避免与「未发现结构性故障」的结论字面冲突；存在 WARN/FAIL 时仍用「本页有可用修复」。
+            bool cleanPass = r.FailCount == 0 && warnChecks == 0;
             string repairAdvice = r.HasRepairAction
-                ? L10n.T("▶ 本页有可用修复：可按上方各检查点给出的处置建议点本页对应修复按钮；所有修复均先 dry-run 预览并另存新文件，原件保持不变")
+                ? (cleanPass
+                    ? L10n.T("▶ 本页有可选修复（未发现故障，仅在 HOME 显示异常等特定情况下才需要处理）：可按上方各检查点的处置建议点本页对应修复按钮；所有修复均先 dry-run 预览并另存新文件，原件保持不变")
+                    : L10n.T("▶ 本页有可用修复：可按上方各检查点给出的处置建议点本页对应修复按钮；所有修复均先 dry-run 预览并另存新文件，原件保持不变"))
                 : "";
             string conclusionDetail = string.Join("\n", new[] { tocAdvice, repairAdvice }.Where(x => !string.IsNullOrEmpty(x)));
             if (r.FailCount == 0 && warnChecks == 0)
