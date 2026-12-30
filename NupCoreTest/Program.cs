@@ -385,6 +385,16 @@ class Program
                         if (c == null || !InTab(c, topTabs.TabPages[2]))
                             throw new Exception(fixBtn + " 应位于「游戏诊断与修复」页");
                     }
+                    // 按钮行不自动换行，且修复按钮分两行居中，避免固定行高裁切/重叠
+                    foreach (string btn in new[] { "btnDiagRun", "btnDiagToc", "btnDiagFix", "btnDiagFixVersion",
+                                                   "btnDiagFixStartup", "btnDiagFixChinese" })
+                    {
+                        var flow = ((Control)F(btn)).Parent as System.Windows.Forms.FlowLayoutPanel;
+                        if (flow == null || flow.WrapContents)
+                            throw new Exception(btn + " 所在按钮行不应启用自动换行");
+                    }
+                    if (((Control)F("btnDiagToc")).Parent == ((Control)F("btnDiagFixVersion")).Parent)
+                        throw new Exception("修复操作行应拆为两行，避免按钮重叠");
                     var chkFullSha = (System.Windows.Forms.CheckBox)F("chkDiagFullSha");
                     if (!InTab(chkFullSha, topTabs.TabPages[2]))
                         throw new Exception("全量 SHA-256 校验选项应位于「游戏诊断与修复」页");
