@@ -1144,27 +1144,31 @@ public partial class Form1 : Form
             FlowDirection = FlowDirection.LeftToRight, WrapContents = wrap, Margin = Padding.Empty,
         };
 
-        // 全量 SHA-256 校验选项放在「开始诊断」按钮上方，默认不勾选，大包逐文件校验需要数分钟
-        var optRow = new FlowLayoutPanel
+        // 全量 SHA-256 校验与「开始诊断 / 取消诊断」同一排、整体居右，默认不勾选
+        var diagRow = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight,
-            WrapContents = false, Margin = Padding.Empty,
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
+            Margin = Padding.Empty, Padding = Padding.Empty,
         };
+        diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        diagRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         chkDiagFullSha = new CheckBox
         {
             Text = "全量 SHA-256 校验（逐文件核对实际数据与记录摘要；大包需数分钟，默认不勾选）",
-            AutoSize = true, Checked = false, Margin = Padding.Empty,
+            AutoSize = true, Checked = false, Margin = new Padding(0, 0, 14, 0),
         };
-        optRow.Controls.Add(chkDiagFullSha);
-        AddStack(stack, optRow, 30);
-
         var diagBar = NewBar(false);
         btnDiagRun = MakeButton("开始诊断", 130, (s, e) => RunDiagnostics());
         btnDiagRun.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
         btnDiagCancel = MakeButton("取消诊断", 96, (s, e) => diagCts?.Cancel());
         diagBar.Controls.Add(btnDiagRun);
         diagBar.Controls.Add(btnDiagCancel);
-        AddStack(stack, CenteredBar(diagBar), RowH + 8);
+        diagRow.Controls.Add(new Panel { Margin = Padding.Empty }, 0, 0);
+        diagRow.Controls.Add(chkDiagFullSha, 1, 0);
+        diagRow.Controls.Add(diagBar, 2, 0);
+        AddStack(stack, diagRow, RowH + 8);
 
         // 修复操作行一排 5 个按钮、不换行：WrapContents=false 避免 AutoSize 列测量时被折成两行裁切
         var fixBar = NewBar(false);

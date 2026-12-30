@@ -385,7 +385,7 @@ class Program
                         if (c == null || !InTab(c, topTabs.TabPages[2]))
                             throw new Exception(fixBtn + " 应位于「游戏诊断与修复」页");
                     }
-                    // 按钮行不自动换行，且修复按钮分两行居中，避免固定行高裁切/重叠
+                    // 按钮行不自动换行，且 5 个修复按钮同排居中，避免固定行高裁切/重叠
                     foreach (string btn in new[] { "btnDiagRun", "btnDiagToc", "btnDiagFix", "btnDiagFixVersion",
                                                    "btnDiagFixStartup", "btnDiagFixChinese" })
                     {
@@ -406,10 +406,12 @@ class Program
                         throw new Exception("全量 SHA-256 校验选项应位于「游戏诊断与修复」页");
                     if (chkFullSha.Checked)
                         throw new Exception("全量 SHA-256 校验默认不应勾选");
-                    var diagStack = chkFullSha.Parent.Parent as System.Windows.Forms.TableLayoutPanel;
-                    if (diagStack == null ||
-                        diagStack.GetRow(chkFullSha.Parent) >= diagStack.GetRow(((Control)F("btnDiagRun")).Parent.Parent))
-                        throw new Exception("全量 SHA-256 校验复选框应位于「开始诊断」按钮上方");
+                    var diagRow = chkFullSha.Parent as System.Windows.Forms.TableLayoutPanel;
+                    if (diagRow == null || diagRow.ColumnCount != 3 ||
+                        diagRow.GetColumn(chkFullSha) != 1 ||
+                        diagRow.GetColumn(((Control)F("btnDiagRun")).Parent) != 2 ||
+                        diagRow.ColumnStyles[0].SizeType != System.Windows.Forms.SizeType.Percent)
+                        throw new Exception("全量 SHA-256 校验复选框应与「开始诊断 / 取消诊断」同排居右（左侧弹性留白）");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
