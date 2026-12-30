@@ -393,8 +393,14 @@ class Program
                         if (flow == null || flow.WrapContents)
                             throw new Exception(btn + " 所在按钮行不应启用自动换行");
                     }
-                    if (((Control)F("btnDiagToc")).Parent == ((Control)F("btnDiagFixVersion")).Parent)
-                        throw new Exception("修复操作行应拆为两行，避免按钮重叠");
+                    if (((Control)F("btnDiagToc")).Parent != ((Control)F("btnDiagFixChinese")).Parent)
+                        throw new Exception("5 个修复按钮应排在同一行且不换行");
+                    int fixRowWidth = 0;
+                    foreach (string btn in new[] { "btnDiagToc", "btnDiagFix", "btnDiagFixVersion",
+                                                   "btnDiagFixStartup", "btnDiagFixChinese" })
+                        fixRowWidth += ((System.Windows.Forms.Button)F(btn)).Width + 6;
+                    if (fixRowWidth > 820)
+                        throw new Exception("修复按钮行总宽过大，窄窗口会溢出: " + fixRowWidth);
                     var chkFullSha = (System.Windows.Forms.CheckBox)F("chkDiagFullSha");
                     if (!InTab(chkFullSha, topTabs.TabPages[2]))
                         throw new Exception("全量 SHA-256 校验选项应位于「游戏诊断与修复」页");

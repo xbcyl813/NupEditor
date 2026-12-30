@@ -1166,25 +1166,22 @@ public partial class Form1 : Form
         optRow.Controls.Add(chkDiagFullSha);
         AddStack(stack, optRow, 30);
 
-        // 修复操作行固定两行、均不换行：避免自动换行按钮条在固定行高里被裁切、压到下一行文字
-        var fixBar1 = NewBar(false);
-        btnDiagToc = MakeButton("TOC 前置修复（另存新文件）", 190, (s, e) => RunDiagTocRelocate());
-        btnDiagFix = MakeButton("修复 S2E under 命名空间", 180, (s, e) => FixS2eUnder());
-        fixBar1.Controls.Add(btnDiagToc);
-        fixBar1.Controls.Add(btnDiagFix);
-        AddStack(stack, CenteredBar(fixBar1), RowH + 8);
-
-        var fixBar2 = NewBar(false);
-        btnDiagFixVersion = MakeButton("修复 HOME 版本 0.0.0", 165, (s, e) =>
+        // 修复操作行一排 5 个按钮、不换行：WrapContents=false 避免 AutoSize 列测量时被折成两行裁切
+        var fixBar = NewBar(false);
+        btnDiagToc = MakeButton("TOC 前置修复（另存新文件）", 180, (s, e) => RunDiagTocRelocate());
+        btnDiagFix = MakeButton("修复 S2E under 命名空间", 170, (s, e) => FixS2eUnder());
+        btnDiagFixVersion = MakeButton("修复 HOME 版本 0.0.0", 155, (s, e) =>
             RunSurgicalRepair(SurgicalKind.FixVersionZero, null, null, "_verfix.nup", false));
-        btnDiagFixStartup = MakeButton("修复启动时选用户", 145, (s, e) =>
+        btnDiagFixStartup = MakeButton("修复启动时选用户", 135, (s, e) =>
             RunSurgicalRepair(SurgicalKind.FixStartupUser, null, null, "_userfix.nup", false));
-        btnDiagFixChinese = MakeButton("安全补中文语言位", 145, (s, e) =>
+        btnDiagFixChinese = MakeButton("安全补中文语言位", 135, (s, e) =>
             RunSurgicalRepair(SurgicalKind.AddChineseLangBits, null, null, "_langfix.nup", false));
-        fixBar2.Controls.Add(btnDiagFixVersion);
-        fixBar2.Controls.Add(btnDiagFixStartup);
-        fixBar2.Controls.Add(btnDiagFixChinese);
-        AddStack(stack, CenteredBar(fixBar2), RowH + 8);
+        fixBar.Controls.Add(btnDiagToc);
+        fixBar.Controls.Add(btnDiagFix);
+        fixBar.Controls.Add(btnDiagFixVersion);
+        fixBar.Controls.Add(btnDiagFixStartup);
+        fixBar.Controls.Add(btnDiagFixChinese);
+        AddStack(stack, CenteredBar(fixBar), RowH + 8);
 
         // 文件级定点替换：用坏文件列表或任意内部路径作目标，用同 title 旧版本 .nup / 本地完好文件作 donor
         AddStack(stack, MakeLabel("定点替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；donor 可为同 title 旧版本 .nup 或本地完好文件。", true), 22);
