@@ -406,6 +406,10 @@ class Program
                         throw new Exception("全量 SHA-256 校验选项应位于「游戏诊断与修复」页");
                     if (chkFullSha.Checked)
                         throw new Exception("全量 SHA-256 校验默认不应勾选");
+                    var diagStack = chkFullSha.Parent.Parent as System.Windows.Forms.TableLayoutPanel;
+                    if (diagStack == null ||
+                        diagStack.GetRow(chkFullSha.Parent) >= diagStack.GetRow(((Control)F("btnDiagRun")).Parent.Parent))
+                        throw new Exception("全量 SHA-256 校验复选框应位于「开始诊断」按钮上方");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
