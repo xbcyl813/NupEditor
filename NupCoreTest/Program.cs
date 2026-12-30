@@ -408,10 +408,10 @@ class Program
                         throw new Exception("全量 SHA-256 校验默认不应勾选");
                     var diagRow = chkFullSha.Parent as System.Windows.Forms.TableLayoutPanel;
                     if (diagRow == null || diagRow.ColumnCount != 3 ||
-                        diagRow.GetColumn(chkFullSha) != 1 ||
+                        diagRow.GetColumn(chkFullSha) != 0 ||
                         diagRow.GetColumn(((Control)F("btnDiagRun")).Parent) != 2 ||
-                        diagRow.ColumnStyles[0].SizeType != System.Windows.Forms.SizeType.Percent)
-                        throw new Exception("全量 SHA-256 校验复选框应与「开始诊断 / 取消诊断」同排居右（左侧弹性留白）");
+                        diagRow.ColumnStyles[1].SizeType != System.Windows.Forms.SizeType.Percent)
+                        throw new Exception("全量 SHA-256 校验复选框应居左、「开始诊断 / 取消诊断」按钮应居右（中间弹性留白）");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",

@@ -1144,14 +1144,14 @@ public partial class Form1 : Form
             FlowDirection = FlowDirection.LeftToRight, WrapContents = wrap, Margin = Padding.Empty,
         };
 
-        // 全量 SHA-256 校验与「开始诊断 / 取消诊断」同一排、整体居右，默认不勾选
+        // 全量 SHA-256 校验与「开始诊断 / 取消诊断」同一排：复选框居左、按钮居右，默认不勾选
         var diagRow = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1,
             Margin = Padding.Empty, Padding = Padding.Empty,
         };
-        diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         diagRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         diagRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         chkDiagFullSha = new CheckBox
@@ -1165,8 +1165,8 @@ public partial class Form1 : Form
         btnDiagCancel = MakeButton("取消诊断", 96, (s, e) => diagCts?.Cancel());
         diagBar.Controls.Add(btnDiagRun);
         diagBar.Controls.Add(btnDiagCancel);
-        diagRow.Controls.Add(new Panel { Margin = Padding.Empty }, 0, 0);
-        diagRow.Controls.Add(chkDiagFullSha, 1, 0);
+        diagRow.Controls.Add(chkDiagFullSha, 0, 0);
+        diagRow.Controls.Add(new Panel { Margin = Padding.Empty }, 1, 0);
         diagRow.Controls.Add(diagBar, 2, 0);
         AddStack(stack, diagRow, RowH + 8);
 
