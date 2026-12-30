@@ -355,6 +355,7 @@ namespace NupEditor
             En["修复启动时选用户 (0x3025)"] = "Fix startup user selection (0x3025)";
             En["修复失败:"] = "Repair failed:";
             En["修复失败: "] = "Repair failed: ";
+            En["来源文件不能与目标文件相同：请选择同游戏其它版本的 .nup 或本地完好单文件"] = "The source file must not be the same as the target file: choose an older .nup of the same game or a local intact file";
             En["修复必须输出为新文件，不能覆盖原件"] = "Repair must output a new file; it cannot overwrite the original";
             En["修复必须输出为新文件，不能覆盖源文件"] = "Repair must output a new file; it cannot overwrite the source file";
             En["修复计划不可执行"] = "Repair plan cannot be executed";
@@ -570,7 +571,7 @@ namespace NupEditor
             En["定点修复失败:"] = "Surgical repair failed:";
             En["定点修复失败: "] = "Surgical repair failed: ";
             En["文件替换计划已生成：核对无误后点「执行文件替换」"] = "File replacement plan generated; review and click \"Run File Replacement\"";
-            En["文件替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；来源文件可为同游戏旧版本 .nup 或本地完好文件。"] = "File replacement: check \"Full SHA-256 Verification\" to select files that failed verification, or enter an internal path / #index; the source file can be an older .nup of the same game or a local intact file.";
+            En["文件替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；来源文件可为同游戏旧版本 .nup 或本地完好文件，不能与当前诊断包相同。"] = "File replacement: check \"Full SHA-256 Verification\" to select files that failed verification, or enter an internal path / #index; the source file can be an older .nup of the same game or a local intact file, and must not be the package being diagnosed.";
             En["实际 {0}，按 pkg 重算 {1}"] = "Actual {0}, recomputed by pkg {1}";
             En["容器"] = "Container";
             En["容器 / pkg 记录"] = "Container / pkg records";

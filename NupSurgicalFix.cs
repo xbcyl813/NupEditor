@@ -318,6 +318,8 @@ namespace NupEditor
             donorPath = Path.GetFullPath(donorPath);
             dst = Path.GetFullPath(dst);
             if (SameFile(src, dst)) throw new InvalidDataException(L10n.T("修复必须输出为新文件，不能覆盖原件"));
+            if (SameFile(src, donorPath))
+                throw new InvalidDataException(L10n.T("来源文件不能与目标文件相同：请选择同游戏其它版本的 .nup 或本地完好单文件"));
             RequireSrc(src, out var info);
             var p = new SurgicalPlan
             {

@@ -1259,7 +1259,7 @@ public partial class Form1 : Form
         AddStack(stack, CenteredBar(nacpBar), RowH + 8);
 
         // 文件替换：用坏文件列表或任意内部路径作目标，用同游戏旧版本 .nup / 本地完好文件作来源文件
-        AddStack(stack, MakeLabel(L10n.T("文件替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；来源文件可为同游戏旧版本 .nup 或本地完好文件。"), true), 22);
+        AddStack(stack, MakeLabel(L10n.T("文件替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；来源文件可为同游戏旧版本 .nup 或本地完好文件，不能与当前诊断包相同。"), true), 22);
         var rowTarget = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty,
@@ -2377,7 +2377,8 @@ public partial class Form1 : Form
             btnDiagFixNacp.Enabled = diagReady && lastDiagReport.NeedNacpFix && numbers;
         }
         bool replaceInputsReady = diagReady &&
-            !string.IsNullOrWhiteSpace(cmbDiagTarget?.Text) && !string.IsNullOrWhiteSpace(txtDiagDonor?.Text);
+            !string.IsNullOrWhiteSpace(cmbDiagTarget?.Text) && !string.IsNullOrWhiteSpace(txtDiagDonor?.Text) &&
+            !SamePath(txtDiagDonor.Text, lastDiagReport.Path);
         if (btnDiagReplacePreview != null) btnDiagReplacePreview.Enabled = replaceInputsReady;
         // 选好替换目标与来源文件后两个按钮同时可用；执行时若无现成计划会自动先生成 dry-run 计划并弹窗确认
         if (btnDiagReplaceRun != null) btnDiagReplaceRun.Enabled = replaceInputsReady;

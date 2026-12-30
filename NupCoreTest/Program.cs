@@ -536,6 +536,12 @@ class Program
                             cmbRep.Text = "#0"; src.Text = "source.bin";
                             if (!preview.Enabled || !run.Enabled)
                                 throw new Exception("填好替换目标与来源文件后「预览文件替换计划」「执行文件替换」应同时启用");
+                            src.Text = dummyNup;
+                            if (preview.Enabled || run.Enabled)
+                                throw new Exception("来源文件与当前诊断包相同时两个文件替换按钮应禁用");
+                            src.Text = "source.bin";
+                            if (!preview.Enabled || !run.Enabled)
+                                throw new Exception("换成其它来源文件后两个文件替换按钮应恢复启用");
                             var planField = typeof(Form1).GetField("lastSurgicalPlan", flags);
                             planField.SetValue(f, new SurgicalPlan { Kind = SurgicalKind.FixNacp, CanExecute = true });
                             src.Text = "source2.bin";
@@ -2562,6 +2568,17 @@ class Program
                         if (badRep.FailCount != 1 || !badRep.BadFileIndices.Contains(payloadIdx))
                             throw new Exception("篡改后应检出恰好 1 条坏文件:\n" + string.Join("\n", badRep.Lines));
                         string out1 = Path.Combine(root, "fixed.nup");
+                        // 来源文件不能与当前诊断包（目标包）相同
+                        try
+                        {
+                            NupSurgicalFix.PlanReplaceFile(built.Nup, "#" + payloadIdx, built.Nup, out1);
+                            throw new Exception("来源文件与目标包相同时应拒绝生成替换计划");
+                        }
+                        catch (InvalidDataException ex)
+                        {
+                            if (!ex.Message.Contains("来源文件不能与目标文件相同"))
+                                throw new Exception("拒绝自我替换的报错文案不正确: " + ex.Message);
+                        }
                         // 下拉框条目形如 "#11 re_chunk_000.pak.patch_001.pak"，必须按 # 后的数字索引解析
                         var planCombo = NupSurgicalFix.PlanReplaceFile(built.Nup, "#" + payloadIdx + " payload.bin", donor, out1);
                         if (!planCombo.CanExecute)
