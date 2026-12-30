@@ -242,6 +242,10 @@ class Program
         {
             try
             {
+                // 回归断言以中文原文为基准：英文 CI runner 上先加载词典再固定中文，
+                // 不写 lang.txt，避免影响用户配置；test-l10n 会自行重判系统语言。
+                L10n.Init();
+                L10n.Lang = "zh";
                 if (args.Length >= 1 && args[0] == "test-ui-dump")
                 {
                     using var f = new Form1();
