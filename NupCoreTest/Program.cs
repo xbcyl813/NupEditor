@@ -2562,6 +2562,10 @@ class Program
                         if (badRep.FailCount != 1 || !badRep.BadFileIndices.Contains(payloadIdx))
                             throw new Exception("篡改后应检出恰好 1 条坏文件:\n" + string.Join("\n", badRep.Lines));
                         string out1 = Path.Combine(root, "fixed.nup");
+                        // 下拉框条目形如 "#11 re_chunk_000.pak.patch_001.pak"，必须按 # 后的数字索引解析
+                        var planCombo = NupSurgicalFix.PlanReplaceFile(built.Nup, "#" + payloadIdx + " payload.bin", donor, out1);
+                        if (!planCombo.CanExecute)
+                            throw new Exception("带文件名说明的 #索引下拉文本应正常解析: " + planCombo.Reason);
                         var plan = NupSurgicalFix.PlanReplaceFile(built.Nup, "#" + payloadIdx, donor, out1);
                         if (!plan.CanExecute) throw new Exception("文件替换计划不可执行: " + plan.Reason);
                         var res = NupSurgicalFix.Execute(plan);

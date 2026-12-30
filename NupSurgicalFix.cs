@@ -10,6 +10,7 @@
 // DecompressionStream, so a non-exact-fit recompression is appended as a clean single frame.
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -270,10 +271,19 @@ namespace NupEditor
             if (string.IsNullOrWhiteSpace(target))
                 throw new InvalidDataException(L10n.T("未指定{0}目标文件", (scope)));
             string t = target.Trim();
-            if (t.StartsWith("#", StringComparison.Ordinal) && int.TryParse(t.Substring(1), out int idx))
+            // 下拉框条目形如 "#11 re_chunk_000.pak.patch_001.pak"：取 # 后的数字索引，
+            // 忽略其后的路径说明，避免整串被当作文件名查找而误报「找不到文件」。
+            if (t.StartsWith("#", StringComparison.Ordinal))
             {
-                if (idx < 0 || idx >= ar.Files.Count) throw new InvalidDataException(L10n.T("文件索引 #{0} 越界（共 {1} 条）", (idx), (ar.Files.Count)));
-                return idx;
+                string digits = t.Substring(1);
+                int sep = digits.IndexOfAny(new[] { ' ', '\t' });
+                if (sep >= 0) digits = digits.Substring(0, sep);
+                if (int.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx))
+                {
+                    if (idx < 0 || idx >= ar.Files.Count)
+                        throw new InvalidDataException(L10n.T("文件索引 #{0} 越界（共 {1} 条）", (idx), (ar.Files.Count)));
+                    return idx;
+                }
             }
             var names = new Dictionary<int, string>();
             foreach (var pkg in ar.Packages)
