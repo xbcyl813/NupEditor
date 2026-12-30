@@ -351,9 +351,9 @@ class Program
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
                     if (topTabs.TabPages.Count != 4 || topTabs.TabPages[0].Text != "信息修改/压制nup" ||
-                        topTabs.TabPages[1].Text != "解包" || topTabs.TabPages[2].Text != "完整性诊断" ||
+                        topTabs.TabPages[1].Text != "解包" || topTabs.TabPages[2].Text != "游戏诊断与修复" ||
                         topTabs.TabPages[3].Text != "游戏文件重组")
-                        throw new Exception("顶层标签应为「信息修改/压制nup」「解包」「完整性诊断」「游戏文件重组」");
+                        throw new Exception("顶层标签应为「信息修改/压制nup」「解包」「游戏诊断与修复」「游戏文件重组」");
                     if (typeof(Form1).GetField("btnOrderEstimate", flags) != null)
                         throw new Exception("估算增容按钮已取消，选中文件后自动分析");
                     if (typeof(Form1).GetField("chkPackHomeDirect", flags) != null)
@@ -377,10 +377,17 @@ class Program
                         return false;
                     }
                     if (!InTab((Control)F("btnDiagToc"), topTabs.TabPages[2]))
-                        throw new Exception("TOC 前置修复按钮应位于「完整性诊断」页");
+                        throw new Exception("TOC 前置修复按钮应位于「游戏诊断与修复」页");
+                    foreach (string fixBtn in new[] { "btnDiagFixVersion", "btnDiagFixStartup", "btnDiagFixChinese",
+                                                       "btnDiagReplacePreview", "btnDiagReplaceRun" })
+                    {
+                        var c = F(fixBtn) as Control;
+                        if (c == null || !InTab(c, topTabs.TabPages[2]))
+                            throw new Exception(fixBtn + " 应位于「游戏诊断与修复」页");
+                    }
                     var chkFullSha = (System.Windows.Forms.CheckBox)F("chkDiagFullSha");
                     if (!InTab(chkFullSha, topTabs.TabPages[2]))
-                        throw new Exception("全量 SHA-256 校验选项应位于「完整性诊断」页");
+                        throw new Exception("全量 SHA-256 校验选项应位于「游戏诊断与修复」页");
                     if (chkFullSha.Checked)
                         throw new Exception("全量 SHA-256 校验默认不应勾选");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
@@ -464,12 +471,17 @@ class Program
                     if (subTabs.TabPages.Count != 4 || subTabs.TabPages[0].Text != "基础信息" ||
                         subTabs.TabPages[1].Text != "语言 / 掩码" || subTabs.TabPages[2].Text != "高级 NACP 字段" ||
                         subTabs.TabPages[3].Text != "容器 / pkg 记录")
-                        throw new Exception("「信息修改/压制nup」内部应含 4 个子页（完整性诊断已独立为顶层页）");
+                        throw new Exception("「信息修改/压制nup」内部应含 4 个子页（游戏诊断与修复已独立为顶层页）");
                     if (((System.Windows.Forms.Button)F("btnDiagRun")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagFix")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagToc")).Enabled ||
-                        ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled)
-                        throw new Exception("完整性诊断顶层页初始按钮状态不正确（未诊断时修复按钮应禁用）");
+                        ((System.Windows.Forms.Button)F("btnDiagCancel")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagFixVersion")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagFixStartup")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagFixChinese")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagReplacePreview")).Enabled ||
+                        ((System.Windows.Forms.Button)F("btnDiagReplaceRun")).Enabled)
+                        throw new Exception("游戏诊断与修复顶层页初始按钮状态不正确（未诊断时修复按钮应禁用）");
                     if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
                     foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport", "txtOrderReport" })
@@ -664,7 +676,7 @@ class Program
                     var arcPkgs = (System.Windows.Forms.CheckedListBox)F("lstArcPkgs");
                     if (arcPkgs.Height < arcPkgs.ItemHeight * 8 + 4)
                         throw new Exception($"解包页 pkg 列表不足 8 行或末行余量不足: Height={arcPkgs.Height}, ItemHeight={arcPkgs.ItemHeight}");
-                    Console.WriteLine("PASS: 顶层四页（完整性诊断、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
+                    Console.WriteLine("PASS: 顶层四页（游戏诊断与修复、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
                     return 0;
                 }
                 if (args.Length >= 1 && args[0] == "test-sync-paths")
@@ -1254,6 +1266,18 @@ class Program
                         return 0;
                     }
                     finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+                }
+                if (args.Length >= 5 && args[0] == "test-surgical-file")
+                {
+                    string s = args[1], target = args[2], donor = args[3], output = args[4];
+                    var plan = NupSurgicalFix.PlanReplaceFile(s, target, donor, output);
+                    foreach (var line in plan.DryRunLines) Console.WriteLine(line);
+                    if (!plan.CanExecute) throw new Exception("计划不可执行: " + plan.Reason);
+                    var res = NupSurgicalFix.Execute(plan,
+                        new Progress<string>(m => Console.WriteLine("  " + m)),
+                        new Progress<int>(p => { if (p % 5 == 0) Console.WriteLine("  progress=" + p + "%"); }));
+                    foreach (var line in res.Lines) Console.WriteLine(line);
+                    return 0;
                 }
                 if (args.Length >= 2 && args[0] == "test-diagnose-file")
                 {
@@ -2088,6 +2112,199 @@ class Program
 
                     Console.WriteLine($"PASS: 尾部 TOC 诊断 FAIL + 结论非 PASS + 轻量前置修复（{toc.Length} B TOC 搬到 0x80，" +
                         $"{newTocOff - (long)blobOff} B payload 逐字节一致，sb.file_size={newTocOff}）");
+                }
+                finally { try { Directory.Delete(root, true); } catch { } }
+                return 0;
+            }
+
+            if (args.Length >= 1 && (args[0] == "test-surgical-fix" || args[0] == "test-version-zero" ||
+                                     args[0] == "test-nacp-flags" || args[0] == "test-diag-extra"))
+            {
+                string mode = args[0];
+                string root = Path.Combine(Path.GetTempPath(), "nup_surg_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                try
+                {
+                    (string Nup, byte[] Payload, byte[] Nacp) Build(uint pkgVersion, byte startupUser, uint langMask, string dispVer)
+                    {
+                        string src = Path.Combine(root, mode + "_src");
+                        Directory.CreateDirectory(Path.Combine(src, "base", "exefs"));
+                        Directory.CreateDirectory(Path.Combine(src, "base", "romfs"));
+                        Directory.CreateDirectory(Path.Combine(src, "base", "control"));
+                        byte[] npdm = new byte[0x300];
+                        System.Text.Encoding.ASCII.GetBytes("META").CopyTo(npdm, 0);
+                        BitConverter.GetBytes(0x80u).CopyTo(npdm, 0x70);
+                        BitConverter.GetBytes(0x40u).CopyTo(npdm, 0x74);
+                        BitConverter.GetBytes(0xC0u).CopyTo(npdm, 0x78);
+                        BitConverter.GetBytes(0x240u).CopyTo(npdm, 0x7C);
+                        System.Text.Encoding.ASCII.GetBytes("ACI0").CopyTo(npdm, 0x80);
+                        BitConverter.GetBytes(0x0100E95004038000UL).CopyTo(npdm, 0x90);
+                        System.Text.Encoding.ASCII.GetBytes("ACID").CopyTo(npdm, 0x2C0);
+                        BitConverter.GetBytes(0x0100000000000000UL).CopyTo(npdm, 0x2D0);
+                        BitConverter.GetBytes(0x0100E9500403FFFFUL).CopyTo(npdm, 0x2D8);
+                        byte[] nacp = new byte[0x4000];
+                        nacp[0x3025] = startupUser;
+                        BitConverter.GetBytes(langMask).CopyTo(nacp, 0x302C);
+                        System.Text.Encoding.UTF8.GetBytes(dispVer).CopyTo(nacp, 0x3060);
+                        System.Text.Encoding.UTF8.GetBytes("Surgical Test").CopyTo(nacp, 0);
+                        byte[] payload = Enumerable.Range(0, 4096).Select(i => (byte)(i * 13)).ToArray();
+                        byte[] random = new byte[8192];
+                        uint seed = 0x12345678u;
+                        for (int i = 0; i < random.Length; i++) { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; random[i] = (byte)seed; }
+                        File.WriteAllBytes(Path.Combine(src, "base", "exefs", "main.npdm"), npdm);
+                        File.WriteAllBytes(Path.Combine(src, "base", "romfs", "payload.bin"), payload);
+                        File.WriteAllBytes(Path.Combine(src, "base", "romfs", "random.bin"), random);
+                        File.WriteAllBytes(Path.Combine(src, "base", "control", "control.nacp"), nacp);
+                        string meta = "[[" + 1 + ",\"" + Convert.ToBase64String(npdm) + "\"],[" + 2 + ",\"" +
+                                      Convert.ToBase64String(nacp) + "\"],[" + 4 + ",\"" +
+                                      Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dispVer)) + "\"],[" + 6 + ",\"" +
+                                      Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Test Publisher")) + "\"]]";
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                            "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"0100E95004038000\",\"version\":" +
+                            pkgVersion + ",\"kind\":0,\"flags\":0,\"metadata\":" + meta + "}]}");
+                        string nup = Path.Combine(src, "in.nup");
+                        NupArchive.Pack(src, nup, new PackOptions { Level = 3, Verify = true });
+                        return (nup, payload, nacp);
+                    }
+                    void CleanDiag(string path, bool fullSha = true)
+                    {
+                        var rep = NupDiagnostics.Run(path, fullSha: fullSha);
+                        if (rep.FailCount != 0 || rep.WarnCount != 0)
+                            throw new Exception("预期 0 FAIL / 0 WARN，实际 " + rep.FailCount + " / " + rep.WarnCount +
+                                                ":\n" + string.Join("\n", rep.Lines));
+                    }
+
+                    if (mode == "test-surgical-fix")
+                    {
+                        var built = Build(0x00010000, 1, 0x0001, "1.0.0");
+                        var before = NupCore.Inspect(built.Nup);
+                        string donor = Path.Combine(root, "donor.bin");
+                        File.WriteAllBytes(donor, built.Payload);
+                        // 篡改 payload.bin 的一条存储字节，制造与 SF6 相同的 file record 摘要不符
+                        int payloadIdx = -1;
+                        using (var ar = NupArchive.Open(built.Nup))
+                        {
+                            if (!ar.Packages[0].Files.TryGetValue("romfs/payload.bin", out payloadIdx))
+                                throw new Exception("未找到 romfs/payload.bin 记录");
+                            using var fs = new FileStream(built.Nup, FileMode.Open, FileAccess.ReadWrite);
+                            fs.Position = (long)ar.Files[payloadIdx].Offset;
+                            int b = fs.ReadByte();
+                            fs.Position = (long)ar.Files[payloadIdx].Offset;
+                            fs.WriteByte((byte)(b ^ 0xFF));
+                        }
+                        var badRep = NupDiagnostics.Run(built.Nup, fullSha: true);
+                        if (badRep.FailCount != 1 || !badRep.BadFileIndices.Contains(payloadIdx))
+                            throw new Exception("篡改后应检出恰好 1 条坏文件:\n" + string.Join("\n", badRep.Lines));
+                        string out1 = Path.Combine(root, "fixed.nup");
+                        var plan = NupSurgicalFix.PlanReplaceFile(built.Nup, "#" + payloadIdx, donor, out1);
+                        if (!plan.CanExecute) throw new Exception("定点替换计划不可执行: " + plan.Reason);
+                        var res = NupSurgicalFix.Execute(plan);
+                        if (res.OutputPath != out1 || File.Exists(out1 + ".partial"))
+                            throw new Exception("定点替换提交/临时文件清理失败");
+                        CleanDiag(out1);
+                        var after = NupCore.Inspect(out1);
+                        if (!after.Uuid.SequenceEqual(before.Uuid))
+                            throw new Exception("定点替换不应改变 UUID");
+                        using (var a0 = NupArchive.Open(built.Nup)) using (var a1 = NupArchive.Open(out1))
+                        {
+                            if (a0.Files.Count != a1.Files.Count) throw new Exception("文件记录数量变化");
+                            for (int i = 0; i < a0.Files.Count; i++)
+                            {
+                                if (i == payloadIdx) continue;
+                                var x = a0.Files[i]; var y = a1.Files[i];
+                                if (x.Offset != y.Offset || x.Stored != y.Stored || x.Size != y.Size ||
+                                    !x.Sha.SequenceEqual(y.Sha))
+                                    throw new Exception("非替换文件记录 #" + i + " 发生非预期改动");
+                            }
+                        }
+                        // 源自文件未被修改
+                        var stillBad = NupDiagnostics.Run(built.Nup, fullSha: true);
+                        if (stillBad.FailCount != 1) throw new Exception("源包被意外改写");
+                        // 追加分支：用 codec=0 的不可压缩文件，donor 比原记录大
+                        int rawIdx;
+                        using (var ar = NupArchive.Open(out1))
+                        {
+                            if (!ar.Packages[0].Files.TryGetValue("romfs/random.bin", out rawIdx))
+                                throw new Exception("未找到 romfs/random.bin");
+                            if (ar.Files[rawIdx].Codec != 0) throw new Exception("random.bin 应存为 codec=0");
+                        }
+                        string bigDonor = Path.Combine(root, "big.bin");
+                        File.WriteAllBytes(bigDonor, Enumerable.Repeat((byte)0x5A, 12000).ToArray());
+                        string out2 = Path.Combine(root, "appended.nup");
+                        var plan2 = NupSurgicalFix.PlanReplaceFile(out1, "#" + rawIdx, bigDonor, out2);
+                        if (!plan2.CanExecute || !plan2.DryRunLines.Any(x => x.Contains("追加")))
+                            throw new Exception("大 donor 应走追加分支: " + plan2.Reason);
+                        NupSurgicalFix.Execute(plan2);
+                        CleanDiag(out2);
+                        if (new FileInfo(out2).Length <= new FileInfo(built.Nup).Length)
+                            throw new Exception("追加分支应增大文件大小");
+                        Console.WriteLine("PASS: 定点替换（坏文件检出 → 原地/追加替换 → 全量 SHA 0 FAIL/0 WARN、TOC/UUID 不变、原件只读、非替换区 0 DIFF）");
+                    }
+                    else if (mode == "test-version-zero")
+                    {
+                        var built = Build(0, 1, 0x0001, "1.2.3");
+                        var rep = NupDiagnostics.Run(built.Nup);
+                        if (rep.VersionZeroPkgs.Count != 1 || rep.SuggestedDisplayVersion != "1.2.3")
+                            throw new Exception("version==0 诊断应给出建议版本 1.2.3:\n" + string.Join("\n", rep.Lines));
+                        string out1 = Path.Combine(root, "verfix.nup");
+                        var plan = NupSurgicalFix.PlanFixVersionZero(built.Nup, out1);
+                        if (!plan.CanExecute) throw new Exception("版本修复计划不可执行: " + plan.Reason);
+                        NupSurgicalFix.Execute(plan);
+                        var after = NupCore.Inspect(out1);
+                        if (after.Pkgs[0].Version != 0x00010203)
+                            throw new Exception("version 应为 0x00010203，实际 0x" + after.Pkgs[0].Version.ToString("X"));
+                        if (after.Uuid.SequenceEqual(NupCore.Inspect(built.Nup).Uuid))
+                            throw new Exception("版本变化后 UUID 必须重算");
+                        CleanDiag(out1);
+                        Console.WriteLine("PASS: pkg.version==0 一键修复（NACP 0x3060 → 0x00010203，UUID 重算，全量复验通过）");
+                    }
+                    else if (mode == "test-nacp-flags")
+                    {
+                        var built = Build(0x00010000, 0, 0x0001, "1.0.0");
+                        var rep = NupDiagnostics.Run(built.Nup);
+                        if (!rep.NeedStartupUserFix || !rep.NeedChineseLangBits)
+                            throw new Exception("应检出 0x3025==0 与缺中文位");
+                        string out1 = Path.Combine(root, "userfix.nup");
+                        var p1 = NupSurgicalFix.PlanFixNacpFlags(built.Nup, out1, SurgicalKind.FixStartupUser);
+                        if (!p1.CanExecute) throw new Exception("启动选用户修复计划不可执行: " + p1.Reason);
+                        NupSurgicalFix.Execute(p1);
+                        using (var ar = NupArchive.Open(out1))
+                        {
+                            var titles = NupCore.ReadNacpTitles(ar.Packages[0].Tlvs.First(t => t.Type == 0x0002).Payload);
+                            byte[] nacp = ar.Packages[0].Tlvs.First(t => t.Type == 0x0002).Payload;
+                            if (nacp[0x3025] != 1) throw new Exception("meta NACP 0x3025 应为 1");
+                            using var s = ar.OpenFile(ar.Packages[0].Files["control/control.nacp"]);
+                            using var ms = new MemoryStream(); s.CopyTo(ms);
+                            if (ms.ToArray()[0x3025] != 1) throw new Exception("control.nacp 文件记录 0x3025 未同步");
+                        }
+                        CleanDiag(out1);
+                        string out2 = Path.Combine(root, "langfix.nup");
+                        var p2 = NupSurgicalFix.PlanFixNacpFlags(out1, out2, SurgicalKind.AddChineseLangBits);
+                        if (!p2.CanExecute) throw new Exception("中文位修复计划不可执行: " + p2.Reason);
+                        NupSurgicalFix.Execute(p2);
+                        using (var ar = NupArchive.Open(out2))
+                        {
+                            byte[] nacp = ar.Packages[0].Tlvs.First(t => t.Type == 0x0002).Payload;
+                            uint mask = NupCore.U32(nacp, 0x302C);
+                            if ((mask & 0x6000u) != 0x6000u) throw new Exception("中文位 bit13/14 未置起");
+                            var titles = NupCore.ReadNacpTitles(nacp);
+                            if (string.IsNullOrEmpty(titles[13, 0]) || string.IsNullOrEmpty(titles[14, 0]))
+                                throw new Exception("中文槽占位标题未填");
+                        }
+                        CleanDiag(out2);
+                        Console.WriteLine("PASS: 0x3025 / 0x302C 安全同步（meta TLV 与 control.nacp 文件记录双写，全量复验通过）");
+                    }
+                    else if (mode == "test-diag-extra")
+                    {
+                        var built = Build(0x00010000, 1, 0x0001, "1.0.0");
+                        var rep = NupDiagnostics.Run(built.Nup);
+                        if (!rep.Items.Any(x => x.Section == "版本一致性") || !rep.Items.Any(x => x.Section == "NSO 段头"))
+                            throw new Exception("诊断应包含版本一致性与 NSO 段头检查");
+                        if (rep.Items.Any(x => x.Section == "S2E merged_romfs"))
+                            throw new Exception("S1 命名空间包不应触发 merged_romfs 检查");
+                        if (rep.FileNames.Count != rep.FileCount || rep.FileNames.Count < 3)
+                            throw new Exception("诊断报告应填充文件名列表供定点替换下拉使用");
+                        Console.WriteLine("PASS: B 档只读诊断增强（版本四处一致性 / NSO 段头 / FileNames 列表）");
+                    }
                 }
                 finally { try { Directory.Delete(root, true); } catch { } }
                 return 0;

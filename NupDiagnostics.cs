@@ -28,12 +28,21 @@ namespace NupEditor
         public string Path;
         public long Size;
         public int PkgCount, FileCount;
+        public List<string> FileNames = new List<string>();
         public List<DiagItem> Items = new List<DiagItem>();
 
         // Set when the exact §8.1 S2E under-namespace bug is detected and can be repaired.
         public int S2eUnderFixPkg = -1;
         public ulong S2eUnderExpectedId, S2eUnderCurrentId;
         public bool CanFixS2eUnder => S2eUnderFixPkg >= 0;
+
+        // Structured hints for the repair actions on the same page.
+        public bool NeedTocRelocate;
+        public List<int> VersionZeroPkgs = new List<int>();
+        public string SuggestedDisplayVersion;
+        public bool NeedStartupUserFix;
+        public bool NeedChineseLangBits;
+        public List<int> BadFileIndices = new List<int>();
 
         public int FailCount => Items.Count(x => x.Level == DiagLevel.Fail && x.Section != "结论");
         public int WarnCount => Items.Count(x => x.Level == DiagLevel.Warn && x.Section != "结论");
@@ -90,7 +99,8 @@ namespace NupEditor
             return Encoding.ASCII.GetString(d, off, len);
         }
 
-        // 只读完整性诊断：容器基础 / S2E under / NPDM 身份 / 语言掩码 / 可选全量 SHA-256 校验
+        // 只读诊断：容器基础 / TOC 位置 / S2E under / merged_romfs / NPDM 身份 / NSO 段头 /
+        // 版本四处一致性 / 语言掩码 / 可选全量 SHA-256 校验；修复建议由同页按钮提供
         public static DiagReport Run(string path, IProgress<string> log = null,
             IProgress<int> pct = null, CancellationToken ct = default, bool fullSha = false)
         {
@@ -116,6 +126,7 @@ namespace NupEditor
             {
                 ar = NupArchive.Open(r.Path, ct);
                 r.FileCount = ar.Files.Count;
+                r.FileNames = ar.Files.Select(f => f.Name).ToList();
                 Add(r, DiagLevel.Ok, "容器", "目录树 / extent / pkg 归属完整校验",
                     $"{ar.Packages.Count} pkg，{ar.Files.Count} 条文件记录，未压缩总量 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB" +
                     (ar.SharedFileNodes > 0 ? $"；{ar.SharedFileNodes} 个文件节点被多目录共享（更新包去重复用，正常）" : ""));
@@ -132,8 +143,9 @@ namespace NupEditor
                             ? "会报 'A code/control range was read before the stream cache was ready'，游戏无法完成安装。"
                             : "可能报 'A code/control range was read before the stream cache was ready'。") +
                         (canReloc
-                            ? "诊断完成后可在「完整性诊断」页点「TOC 前置修复（另存新文件）」轻量修复（payload 逐字节不动，原件只读）。"
+                            ? "诊断完成后可点本页「TOC 前置修复（另存新文件）」轻量修复（payload 逐字节不动，原件只读）。"
                             : "建议「解包 → 压制」重建标准头部 TOC 布局。"));
+                    r.NeedTocRelocate = canReloc;
                 }
                 if (ar.OrphanDirs > 0 || ar.OrphanFiles > 0 || ar.UnusedSlots > 0)
                     Add(r, DiagLevel.Warn, "容器", "TOC 含未引用节点（冗余，非故障）",
@@ -166,9 +178,12 @@ namespace NupEditor
             {
                 pct?.Report(15);
                 CheckS2eUnder(r, st);
-                pct?.Report(35);
+                CheckMergedRomfs(r, ar, st);
+                pct?.Report(30);
                 CheckNpdm(r, ar, st, ct);
-                pct?.Report(55);
+                CheckNsoHeaders(r, ar, ct);
+                pct?.Report(50);
+                CheckVersionConsistency(r, ar, st, resolved);
                 CheckLanguageMask(r, resolved);
                 pct?.Report(70);
                 CheckFileShas(r, ar, ct, log, pct, fullSha);
@@ -191,14 +206,160 @@ namespace NupEditor
                 Add(r, DiagLevel.Info, "结论", "仅发现 S2E under 命名空间错误，可点「修复 S2E under 命名空间」输出新文件（原件不动）");
             else if (r.FailCount == 0)
                 Add(r, DiagLevel.Warn, "结论", $"发现 {warnChecks} 项需关注的问题（0 FAIL / {warnChecks} WARN），诊断未全部通过",
-                    tocAdvice + "请按上方各检查点给出的处置建议逐项处理；诊断页为只读，不会自动改写文件");
+                    tocAdvice + "可按上方各检查点给出的处置建议点本页对应修复按钮；所有修复均先 dry-run 预览并另存新文件，原件不动");
             else
                 Add(r, DiagLevel.Warn, "结论", $"存在 {r.FailCount} 项结构性/兼容性故障，游戏可能无法正常安装或启动",
-                    tocAdvice + "请按上方各检查点给出的处置建议逐项处理；诊断页为只读，不会自动改写文件");
+                    tocAdvice + "可按上方各检查点给出的处置建议点本页对应修复按钮；所有修复均先 dry-run 预览并另存新文件，原件不动");
 
             pct?.Report(100);
             BuildLines(r);
             return r;
+        }
+
+        // B 档只读增强：版本四处一致性 + pkg.version == 0 修复建议（§2 A / §7 #11）
+        private static void CheckVersionConsistency(DiagReport r, NupArchive ar, NupCore.NupStructure st,
+            NupCore.ResolvedMeta resolved)
+        {
+            // HOME 的版本取自 newest（无 update 时 base）；addon / S2E under 的 version 为 0 属合法，
+            // S2E under 命名空间错误的孪生包已在 §8.1 单独报错，不重复计入。
+            int displayPkg = st.NewestIndex >= 0 ? st.NewestIndex : st.BaseIndex;
+            var zeros = ar.Packages.Where(p => p.Index == displayPkg && p.Version == 0 && p.Kind <= 1 &&
+                                               !(r.CanFixS2eUnder && p.Index == r.S2eUnderFixPkg))
+                                   .Select(p => p.Index).ToList();
+            string suggested = null;
+            if (resolved?.Nacp != null)
+                suggested = NupCore.CStr(resolved.Nacp, 0x3060, 0x10).Trim();
+            if (string.IsNullOrEmpty(suggested)) suggested = resolved?.DisplayVersion;
+            r.SuggestedDisplayVersion = suggested;
+            r.VersionZeroPkgs = zeros;
+            if (zeros.Count > 0)
+            {
+                Add(r, DiagLevel.Fail, "版本一致性",
+                    $"pkg.version == 0（pkg{string.Join(", pkg", zeros)}）—— HOME 显示 0.0.0 / 一直提示更新",
+                    (NupSurgicalFix.ParseDisplayVersion(suggested).HasValue
+                        ? $"从包内 NACP 0x3060 读到 {suggested}，可点本页「修复 HOME 版本 0.0.0」一键补齐 pkg.version 与 meta TLV 0002/0004/0006（另存新文件）。"
+                        : "包内未找到合法 x.y.z 显示版本，请先在「信息修改/压制nup」页填写显示版本号；") +
+                    "不要改 payload 或整包重打包");
+                return;
+            }
+            uint ver = st.PrimaryIndex >= 0 ? ar.Packages[st.PrimaryIndex].Version : 0;
+            string fromTlv = null;
+            if (st.PrimaryIndex >= 0)
+            {
+                var t = st.Pkgs[st.PrimaryIndex].Tlvs.FirstOrDefault(x => x.Type == 0x0004);
+                if (t != null) fromTlv = NupCore.CStr(t.Payload, 0, t.Payload.Length).Trim();
+            }
+            string fromNacp = resolved?.Nacp != null ? NupCore.CStr(resolved.Nacp, 0x3060, 0x10).Trim() : null;
+            string fromVersionTxt = null;
+            if (st.NewestIndex >= 0 && ar.Packages[st.NewestIndex].Files.TryGetValue("romfs/System/Version.txt", out int vfi))
+            {
+                try
+                {
+                    using var s = ar.OpenFile(vfi);
+                    using var ms = new MemoryStream();
+                    s.CopyTo(ms);
+                    fromVersionTxt = Encoding.UTF8.GetString(ms.ToArray()).Trim('\0', ' ', '\r', '\n');
+                }
+                catch { }
+            }
+            string verStr = $"{((ver >> 16) & 0xFF)}.{((ver >> 8) & 0xFF)}.{ver & 0xFF}";
+            // 显示版本的三处声明应彼此一致；update 包的 pkg.version 可以高于 NACP 0x3060（§7 #11），
+            // 因此不把 pkg.version 与 NACP 版本字符串直接比对，避免误报健康更新包。
+            var trio = new (string Src, string Val)[]
+            {
+                ("TLV 0004", fromTlv), ("NACP 0x3060", fromNacp), ("System/Version.txt", fromVersionTxt),
+            }.Where(x => !string.IsNullOrEmpty(x.Val))
+             .Select(x => (x.Src, Val: NupSurgicalFix.ParseDisplayVersion(x.Val.Length > 15 ? x.Val.Substring(0, 15) : x.Val).HasValue
+                                    ? (x.Val.Length > 15 ? x.Val.Substring(0, 15) : x.Val) : null))
+             .Where(x => x.Val != null).ToList();
+            if (trio.Select(x => x.Val).Distinct().Count() > 1)
+                Add(r, DiagLevel.Warn, "版本一致性",
+                    $"版本四处不一致：pkg.version={verStr}，TLV 0004={fromTlv ?? "(无)"}，NACP 0x3060={fromNacp ?? "(无)"}，System/Version.txt={fromVersionTxt ?? "(无)"}",
+                    "HOME 显示版本取自 TOC 的 pkg.version，游戏内/更新提示可能读 NACP 或 Version.txt；如出现版本错乱请先在「信息修改/压制nup」统一填写显示版本号");
+            else
+                Add(r, DiagLevel.Info, "版本一致性", $"版本四处核对：pkg.version={verStr}；TLV 0004 / NACP 0x3060 / Version.txt 均一致或不存在");
+        }
+
+        // B 档只读增强：复刻 seedswap/source/nup.c select_merged_romfs() 的四个 System/ 标记（§7 #14）
+        private static void CheckMergedRomfs(DiagReport r, NupArchive ar, NupCore.NupStructure st)
+        {
+            if (st.BaseIndex < 0 || st.UnderIndex >= 0) return;
+            var basePkg = ar.Packages[st.BaseIndex];
+            if ((basePkg.TitleId >> 56) != 4) return; // 仅 S2E 命名空间
+            int pkg = st.NewestIndex >= 0 ? st.NewestIndex : st.BaseIndex;
+            var files = ar.Packages[pkg].Files;
+            string[] markers =
+            {
+                "romfs/System/AocUpgradeVersion.txt",
+                "romfs/System/AddressTable/",
+                "romfs/System/HeapSize/Product.Nin_NX_NVN.HeapDef.byml.zs",
+                "romfs/System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs",
+            };
+            int hit = 0;
+            var missing = new List<string>();
+            for (int i = 0; i < markers.Length; i++)
+            {
+                string m = markers[i];
+                bool ok;
+                if (m.EndsWith("/", StringComparison.Ordinal))
+                    ok = files.Keys.Any(k => k.StartsWith(m, StringComparison.OrdinalIgnoreCase));
+                else ok = files.ContainsKey(m);
+                if (ok) hit++; else missing.Add(m.Substring("romfs/".Length));
+            }
+            bool merged = hit == 4;
+            Add(r, merged ? DiagLevel.Info : DiagLevel.Warn, "S2E merged_romfs",
+                $"SeedSwap select_merged_romfs 复刻：{hit}/4 个 System/ 标记 → merged_romfs={(merged ? "true" : "false")}",
+                (merged
+                    ? "四标记齐全，SeedSwap 会保留游戏自身原生 RomFS 选择（PR 53 路径）。"
+                    : "缺少 " + string.Join("、", missing) + "；若游戏依赖 s2e-merged-conorig 适配层，强行开启 merged_romfs 会实机报错（§7 #14 已证否）。" +
+                      "本诊断只读，不提供强制开关；需对照 SeedSwap 转换日志判断") +
+                "\n注意：2162-0102 / 2168-0002 多为上游适配层与 build 问题，容器侧三条改法已证否，勿盲目改 addon namespace 或补 S1 under");
+        }
+
+        // B 档只读增强：NSO0 段头自洽（§5 / §6 第 5 条），仅报告不自动改
+        private static void CheckNsoHeaders(DiagReport r, NupArchive ar, CancellationToken ct)
+        {
+            int hits = 0;
+            foreach (var pkg in ar.Packages)
+            {
+                foreach (var kv in pkg.Files)
+                {
+                    if (!kv.Key.EndsWith("/main", StringComparison.Ordinal) &&
+                        !kv.Key.Equals("exefs/main", StringComparison.Ordinal)) continue;
+                    var f = ar.Files[kv.Value];
+                    if (f.Size > 256L << 20) continue; // 大模块仅跳过，避免整段解压
+                    hits++;
+                    byte[] nso;
+                    try
+                    {
+                        using var s = ar.OpenFile(kv.Value);
+                        using var ms = new MemoryStream();
+                        s.CopyTo(ms);
+                        nso = ms.ToArray();
+                    }
+                    catch (Exception ex)
+                    {
+                        Add(r, DiagLevel.Warn, "NSO 段头", $"pkg{pkg.Index} {kv.Key} 读取失败", ex.Message);
+                        continue;
+                    }
+                    if (nso.Length < 0x100 || Ascii(nso, 0, 4) != "NSO0")
+                    {
+                        Add(r, DiagLevel.Warn, "NSO 段头", $"pkg{pkg.Index} {kv.Key} 不是 NSO0", "跳过段头核对");
+                        continue;
+                    }
+                    uint textOff = NupCore.U32(nso, 0x04), roOff = NupCore.U32(nso, 0x0C);
+                    uint textSize = NupCore.U32(nso, 0x20), roSize = NupCore.U32(nso, 0x28);
+                    uint compSize = NupCore.U32(nso, 0x60);
+                    bool ok = textOff >= 0x100 && textOff < nso.Length && textOff + textSize <= nso.Length &&
+                              roOff >= 0x100 && roOff < nso.Length && roOff + roSize <= nso.Length &&
+                              compSize > 0 && compSize <= nso.Length - textOff;
+                    Add(r, ok ? DiagLevel.Ok : DiagLevel.Fail, "NSO 段头",
+                        $"pkg{pkg.Index} {kv.Key} 段头自洽",
+                        ok ? $"text=0x{textOff:X}..0x{textOff + textSize:X}，ro=0x{roOff:X}..0x{roOff + roSize:X}，comp_size=0x{compSize:X}"
+                           : $"text=0x{textOff:X}+0x{textSize:X}，ro=0x{roOff:X}+0x{roSize:X}，comp_size=0x{compSize:X}，文件长 0x{nso.Length:X}；可能未解压或段头损坏");
+                }
+            }
+            if (hits == 0) Add(r, DiagLevel.Info, "NSO 段头", "未发现可检查的 exefs/main 模块");
         }
 
         // §8.1 / nup_inspect.py --check：S2E base 04...X001 期望精确 S1 under 01...X000。
@@ -351,7 +512,7 @@ namespace NupEditor
             if (packedBroken)
                 Add(r, DiagLevel.Fail, "NACP 标题表",
                     "0x3215=1 声明压缩标题表，但 0x0002 起的 zlib 流已损坏（HOME 会无图标/名称回退为版本号）",
-                    "用新版 NupEditor 打开此 NUP 并点「应用」，另存为新文件即可自动将标题表转成明文格式并恢复 HOME 显示；诊断页只读，不会自动改写文件");
+                    "用新版 NupEditor 打开此 NUP 并点「应用」，另存为新文件即可自动将标题表转成明文格式并恢复 HOME 显示；诊断本身不会自动改写文件");
             var titles = NupCore.ReadNacpTitles(nacp);
             var declaredNoName = new List<string>();
             var namedNotDeclared = new List<string>();
@@ -370,15 +531,24 @@ namespace NupEditor
             if (declaredNoName.Count > 0)
                 Add(r, DiagLevel.Fail, "语言掩码", $"已声明支持但名称为空: {string.Join("、", declaredNoName)}",
                     "HOME 可能显示空白或回退异常；请切到「信息修改/压制nup」→「语言 / 掩码」子页修正：" +
-                    "若首页尚未打开此 NUP，先在「基础信息」页打开同一个文件，再补齐上述语言的名称或取消勾选对应支持语言位，最后另存为新文件（诊断页只读，不会自动改写）");
+                    "若首页尚未打开此 NUP，先在「基础信息」页打开同一个文件，再补齐上述语言的名称或取消勾选对应支持语言位，最后另存为新文件（诊断本身不会自动改写）");
             if (namedNotDeclared.Count > 0)
                 Add(r, DiagLevel.Warn, "语言掩码", $"有名称但未声明支持: {string.Join("、", namedNotDeclared)}",
                     "系统 GetDesiredLanguage 不会返回未声明的语言；可在「信息修改/压制nup」→「语言 / 掩码」子页勾选对应语言位（如需中文请勾选 bit13/bit14 并确保槽内有名称），另存为新文件");
 
             byte startup = nacp[0x3025];
+            r.NeedStartupUserFix = startup != 1;
             Add(r, startup == 1 ? DiagLevel.Ok : DiagLevel.Warn, "语言掩码",
                 $"startup_user_account (0x3025) = {startup}",
-                startup == 1 ? null : "真机恒为 1；为 0 时点游戏不会弹「选择用户」");
+                startup == 1 ? null : "真机恒为 1；为 0 时点游戏不会弹「选择用户」；可点本页「修复启动时选用户」另存新文件");
+            const uint chineseBits = (1u << 13) | (1u << 14);
+            bool hasSeed = titles.Cast<string>().Any(x => !string.IsNullOrWhiteSpace(x));
+            r.NeedChineseLangBits = (mask & chineseBits) != chineseBits && hasSeed;
+            if (r.NeedChineseLangBits)
+                Add(r, DiagLevel.Info, "语言掩码",
+                    $"NACP 未声明中文位（0x302C=0x{mask:X4}）",
+                    "若包内有中文资源但系统不提供中文选项，可点本页「安全补中文语言位」：仅置 bit13/bit14 并从已有标题复制占位名，不会把掩码改成 0xFFFF；" +
+                    "若游戏代码有固定 6 语言槽映射，仍需按 skill 逆向 exefs");
         }
 
         // §6 收尾校验第 3 条：抽查 ≥3 条 file 记录的实际解压数据 SHA-256
@@ -417,16 +587,19 @@ namespace NupEditor
                     Add(r, DiagLevel.Fail, "全量摘要", $"文件 #{idx}（{f.Name}）读取/解压失败",
                         ex.Message + "\n建议「解包 → 压制」重建容器，并逐文件对比 payload 或重新获取干净来源");
                     bad++;
+                    r.BadFileIndices.Add(idx);
                     continue;
                 }
                 checkedBytes += (long)f.Size;
                 if (!ok)
                 {
+                    r.BadFileIndices.Add(idx);
                     Add(r, DiagLevel.Fail, "全量摘要",
                         $"文件 #{idx}（{f.Name}）size={f.Size:N0} codec={f.Codec} 摘要不符",
                         $"记录 sha={Hex(f.Sha)}\n实际 sha={Hex(actual)}\n" +
                         "SeedSwap 安装此文件时会报 'fails its checksum: the dump is damaged'；" +
-                        "可在同 title 的旧版本包中查找同名同大小且记录/实际 SHA 均吻合的完好副本做定点替换，否则需重新获取干净来源后压制");
+                        "可在同 title 的旧版本包中查找同名同大小且记录/实际 SHA 均吻合的完好副本，点本页「执行定点替换」只替换这一条记录并全量复验；" +
+                        "否则需重新获取干净来源后压制");
                     bad++;
                 }
                 pct?.Report(70 + (int)(25.0 * (idx + 1) / n));
