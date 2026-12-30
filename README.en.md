@@ -33,7 +33,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-The single-file output is `publish-single\NupEditor.exe` (v1.0.5 local build: 1,011,941 B / ~988 KB, SHA256 `e4946bac1c82f46a6942426dfd6ebe1126c5cb726bf8a72ce6a5b11170b00134`; the Release asset is built by GitHub Actions, so use the downloaded asset's hash as authoritative; requires .NET 8 Desktop Runtime x64 to be installed).
+The single-file output is `publish-single\NupEditor.exe` (v1.0.5 Release asset built by GitHub Actions: 1,011,523 B / ~988 KB, SHA256 `d5b82ad0a82992a6d42c30a47ee162fd77f9e3a3868d5574bc56b8729a6ca9a9`; requires .NET 8 Desktop Runtime x64 to be installed).
 
 ### Automated GitHub Release builds
 
