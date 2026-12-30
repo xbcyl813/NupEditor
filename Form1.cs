@@ -1302,10 +1302,10 @@ public partial class Form1 : Form
         rowDonor.Controls.Add(btnDiagDonorBrowse, 2, 0);
         rowDonor.Controls.Add(btnDiagReplaceRun, 3, 0);
         AddStack(stack, rowDonor, RowH + 8);
-        // 输入替换目标 / 来源文件后立即刷新预览按钮状态，不必等待其他操作触发 UpdateModeUi
-        cmbDiagTarget.TextChanged += (s, e) => UpdateModeUi();
-        cmbDiagTarget.SelectedIndexChanged += (s, e) => UpdateModeUi();
-        txtDiagDonor.TextChanged += (s, e) => UpdateModeUi();
+        // 输入替换目标 / 来源文件后立即刷新按钮状态，并丢弃旧计划以免执行时误用
+        cmbDiagTarget.TextChanged += (s, e) => { lastSurgicalPlan = null; UpdateModeUi(); };
+        cmbDiagTarget.SelectedIndexChanged += (s, e) => { lastSurgicalPlan = null; UpdateModeUi(); };
+        txtDiagDonor.TextChanged += (s, e) => { lastSurgicalPlan = null; UpdateModeUi(); };
 
         // 诊断报告区占满剩余高度（黑底只读；FAIL 红 / WARN 橘黄，参考重组报告风格）
         var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
@@ -1923,7 +1923,7 @@ public partial class Form1 : Form
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        var plan = reusePlan;
+        var plan = reusePlan != null && reusePlan.Kind == kind ? reusePlan : null;
         if (plan != null && plan.CanExecute)
         {
             foreach (var line in plan.DryRunLines) AppendDiag(line);
@@ -2376,10 +2376,11 @@ public partial class Form1 : Form
                            int.TryParse(txtDiagCacheMiB?.Text.Trim(), out cm) && cm >= 1 && cm <= 8192;
             btnDiagFixNacp.Enabled = diagReady && lastDiagReport.NeedNacpFix && numbers;
         }
-        if (btnDiagReplacePreview != null) btnDiagReplacePreview.Enabled = diagReady &&
+        bool replaceInputsReady = diagReady &&
             !string.IsNullOrWhiteSpace(cmbDiagTarget?.Text) && !string.IsNullOrWhiteSpace(txtDiagDonor?.Text);
-        if (btnDiagReplaceRun != null) btnDiagReplaceRun.Enabled = diagReady &&
-            lastSurgicalPlan != null && lastSurgicalPlan.CanExecute && lastSurgicalPlan.Kind == SurgicalKind.ReplaceFile;
+        if (btnDiagReplacePreview != null) btnDiagReplacePreview.Enabled = replaceInputsReady;
+        // 选好替换目标与来源文件后两个按钮同时可用；执行时若无现成计划会自动先生成 dry-run 计划并弹窗确认
+        if (btnDiagReplaceRun != null) btnDiagReplaceRun.Enabled = replaceInputsReady;
         bool orderPathOk = txtOrderNup != null && !string.IsNullOrWhiteSpace(txtOrderNup.Text) && File.Exists(txtOrderNup.Text);
         bool orderOutOk = orderPathOk && !string.Equals(Path.GetFullPath(txtOrderNup.Text),
             string.IsNullOrWhiteSpace(txtOrderOut?.Text) ? "" : Path.GetFullPath(txtOrderOut.Text),

@@ -534,11 +534,16 @@ class Program
                             var preview = (Button)F("btnDiagReplacePreview");
                             var run = (Button)F("btnDiagReplaceRun");
                             cmbRep.Text = "#0"; src.Text = "source.bin";
-                            if (!preview.Enabled || run.Enabled)
-                                throw new Exception("填好替换目标与来源文件后「预览文件替换计划」应立即启用，执行按钮需等计划生成");
+                            if (!preview.Enabled || !run.Enabled)
+                                throw new Exception("填好替换目标与来源文件后「预览文件替换计划」「执行文件替换」应同时启用");
+                            var planField = typeof(Form1).GetField("lastSurgicalPlan", flags);
+                            planField.SetValue(f, new SurgicalPlan { Kind = SurgicalKind.FixNacp, CanExecute = true });
+                            src.Text = "source2.bin";
+                            if (planField.GetValue(f) != null)
+                                throw new Exception("修改来源文件后应丢弃旧修复计划，避免执行时误用");
                             src.Text = "";
-                            if (preview.Enabled)
-                                throw new Exception("清空来源文件后「预览文件替换计划」应立即禁用");
+                            if (preview.Enabled || run.Enabled)
+                                throw new Exception("清空来源文件后两个文件替换按钮应立即禁用");
                         }
                         finally { File.Delete(dummyNup); }
                     }
