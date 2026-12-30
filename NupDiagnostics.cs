@@ -42,6 +42,7 @@ namespace NupEditor
         public string SuggestedDisplayVersion;
         public bool NeedStartupUserFix;
         public bool NeedChineseLangBits;
+        public bool NeedNacpFix;
         public List<int> BadFileIndices = new List<int>();
 
         public int FailCount => Items.Count(x => x.Level == DiagLevel.Fail && x.Section != "结论");
@@ -184,6 +185,7 @@ namespace NupEditor
                 CheckNsoHeaders(r, ar, ct);
                 pct?.Report(50);
                 CheckVersionConsistency(r, ar, st, resolved);
+                CheckNacpCompleteness(r, ar, st, resolved);
                 CheckLanguageMask(r, resolved);
                 pct?.Report(70);
                 CheckFileShas(r, ar, ct, log, pct, fullSha);
@@ -278,6 +280,42 @@ namespace NupEditor
                     "HOME 显示版本取自 TOC 的 pkg.version，游戏内/更新提示可能读 NACP 或 Version.txt；如出现版本错乱请先在「信息修改/压制nup」统一填写显示版本号");
             else
                 Add(r, DiagLevel.Info, "版本一致性", $"版本四处核对：pkg.version={verStr}；TLV 0004 / NACP 0x3060 / Version.txt 均一致或不存在");
+        }
+
+        // Case O：meta 缺 TLV 0002 (control.nacp) 或存档/缓存容量全 0、恰等于 HOME 兜底值
+        private static void CheckNacpCompleteness(DiagReport r, NupArchive ar, NupCore.NupStructure st,
+            NupCore.ResolvedMeta resolved)
+        {
+            const ulong MiB = 1024UL * 1024;
+            var missing = st.Pkgs.Where(p => ar.Packages[p.Index].Kind <= 1 && !p.Tlvs.Any(t => t.Type == 0x0002))
+                                 .Select(p => p.Index).ToList();
+            if (missing.Count > 0)
+            {
+                r.NeedNacpFix = true;
+                Add(r, DiagLevel.Fail, "NACP 完整性",
+                    $"pkg{string.Join("、pkg", missing)} meta 缺 TLV 0002 (control.nacp)",
+                    "SeedSwap HOME 会用全 0 NACP 合成 control 并按 control_fix() 兜底（account save 256/128 MiB、cache 64/16 MiB）；" +
+                    "若游戏实际申请量高于兜底值（如 Minecraft S2E 申请 save 288/288 MiB、cache idx3 1024/256 MiB），会出现运行报错或存档异常。" +
+                    "可点本页「完全补齐 NACP」按默认 512 / 1024 MiB 或自定义容量补全（另存新文件、payload 一字不动）");
+                return;
+            }
+            byte[] nacp = resolved?.Nacp;
+            if (nacp == null || nacp.Length < 0x3188) return;
+            ulong save = NupCore.U64(nacp, 0x3080), saveJ = NupCore.U64(nacp, 0x3088);
+            ulong cache = NupCore.U64(nacp, 0x3170), cacheJ = NupCore.U64(nacp, 0x3178);
+            bool zero = save == 0 && saveJ == 0 && cache == 0 && cacheJ == 0;
+            bool fallback = save == 256 * MiB && saveJ == 128 * MiB && cache == 64 * MiB && cacheJ == 16 * MiB;
+            if (zero || fallback)
+            {
+                r.NeedNacpFix = true;
+                Add(r, DiagLevel.Info, "NACP 完整性",
+                    $"存档/缓存容量{(zero ? "全 0" : "恰等于 HOME 兜底值")}（save={save / MiB} MiB / journal={saveJ / MiB} MiB，cache={cache / MiB} MiB / journal={cacheJ / MiB} MiB）",
+                    "HOME 的 control_fix() 会按兜底值 256/128 MiB + cache 64/16 MiB 处理；若游戏申请量更大可能运行报错或存档异常。" +
+                    "可按游戏实际需要点本页「完全补齐 NACP」调整（默认 512 / 1024 MiB，另存新文件）");
+            }
+            else
+                Add(r, DiagLevel.Ok, "NACP 完整性",
+                    $"存档 {save / MiB} MiB / 日志 {saveJ / MiB} MiB，缓存 {cache / MiB} MiB / 日志 {cacheJ / MiB} MiB（非零且非兜底值）");
         }
 
         // B 档只读增强：复刻 seedswap/source/nup.c select_merged_romfs() 的四个 System/ 标记（§7 #14）

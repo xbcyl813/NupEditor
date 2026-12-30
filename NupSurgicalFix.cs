@@ -19,7 +19,7 @@ using ZstdSharp;
 
 namespace NupEditor
 {
-    public enum SurgicalKind { ReplaceFile, FixVersionZero, FixStartupUser, AddChineseLangBits }
+    public enum SurgicalKind { ReplaceFile, FixVersionZero, FixStartupUser, AddChineseLangBits, FixNacp }
 
     public sealed class SurgicalPlan
     {
@@ -694,6 +694,250 @@ namespace NupEditor
             p.DryRunLines.Add($"共修改 {tlvHits} 处 meta TLV 0002、{fileHits} 条 internal NACP 文件记录；TOC SHA-256" +
                               (p.NewFileSize != info.Size ? $"、sb.file_size={p.NewFileSize:N0}" : "") + " 同步更新");
             p.DryRunLines.Add("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF");
+            return p;
+        }
+
+        // ---------- Case O: complete NACP (TLV 0002 + save/cache capacities) ----------
+
+        public const int DefaultSaveMiB = 512;
+        public const int DefaultCacheMiB = 1024;
+        private const ulong MiB = 1024UL * 1024;
+
+        private static bool NacpCapacityIsFallback(byte[] nacp)
+        {
+            if (nacp == null || nacp.Length < 0x3188) return false;
+            ulong save = NupCore.U64(nacp, 0x3080), saveJ = NupCore.U64(nacp, 0x3088);
+            ulong cache = NupCore.U64(nacp, 0x3170), cacheJ = NupCore.U64(nacp, 0x3178);
+            return (save == 0 && saveJ == 0 && cache == 0 && cacheJ == 0) ||
+                   (save == 256 * MiB && saveJ == 128 * MiB && cache == 64 * MiB && cacheJ == 16 * MiB);
+        }
+
+        // ACI0 -> FAC (FsAccessControl) -> SaveDataOwnerIds[0]. See Switchbrew NPDM / FsAccessControl.
+        private static bool TryReadNpdmSaveOwner(byte[] npdm, out ulong owner)
+        {
+            owner = 0;
+            if (npdm == null || npdm.Length < 0x80 || !NupCore.IsNpdmPayload(npdm)) return false;
+            uint aciOff = NupCore.U32(npdm, 0x70), aciSize = NupCore.U32(npdm, 0x74);
+            if (aciOff > (ulong)npdm.Length || aciSize < 0x40 || aciOff + aciSize > (ulong)npdm.Length) return false;
+            int aci = (int)aciOff;
+            if (Encoding.ASCII.GetString(npdm, aci, 4) != "ACI0") return false;
+            uint facOff = NupCore.U32(npdm, aci + 0x20), facSize = NupCore.U32(npdm, aci + 0x24);
+            long fac = (long)aci + facOff;
+            if (facOff > aciSize || facSize < 0x20 || fac + facSize > npdm.Length || npdm[fac] != 1) return false;
+            uint soInfo = NupCore.U32(npdm, (int)fac + 0x14);
+            long so = fac + soInfo;
+            if (soInfo > facSize || so + 4 > fac + facSize) return false;
+            uint count = NupCore.U32(npdm, (int)so);
+            if (count == 0 || count > 64) return false;
+            long ids = so + 4 + ((count + 3) & ~3u);
+            if (ids + count * 8 > fac + facSize) return false;
+            for (uint i = 0; i < count; i++)
+            {
+                ulong v = NupCore.U64(npdm, (int)ids + (int)(i * 8));
+                if (v != 0) { owner = v; return true; }
+            }
+            return false;
+        }
+
+        // Build a 16 KiB NACP with complete identity and save/cache capacities.
+        // When base is a valid NACP from the same package, only capacity fields are updated.
+        private static byte[] BuildCompleteNacp(byte[] baseNacp, string name, string publisher, string version,
+            ulong pid, ulong saveOwner, int saveMiB, int cacheMiB, out string formula)
+        {
+            byte[] b;
+            if (baseNacp != null && baseNacp.Length == NupCore.NacpSize && NupCore.IsValidNacp(baseNacp))
+            {
+                b = (byte[])baseNacp.Clone();
+                if (!string.IsNullOrEmpty(version))
+                {
+                    byte[] dv = Encoding.UTF8.GetBytes(version);
+                    if (dv.Length < 0x10)
+                    {
+                        Array.Clear(b, 0x3060, 0x10);
+                        dv.CopyTo(b, 0x3060);
+                    }
+                }
+            }
+            else
+            {
+                b = NupCore.BuildNacp(name, publisher, version, null);
+                NupCore.PutU64(b, 0x3038, pid);
+                NupCore.PutU64(b, 0x3070, pid + 0x1000);
+                NupCore.PutU64(b, 0x3078, saveOwner);
+            }
+            ulong s = (ulong)saveMiB * MiB;
+            ulong c = (ulong)cacheMiB * MiB;
+            ulong cj = Math.Max(MiB, c / 4);
+            ulong cmax = 2 * (c + cj);
+            NupCore.PutU64(b, 0x3080, s);
+            NupCore.PutU64(b, 0x3088, s);
+            NupCore.PutU64(b, 0x3148, s);
+            NupCore.PutU64(b, 0x3150, s);
+            NupCore.PutU64(b, 0x3168, 128 * MiB);
+            NupCore.PutU64(b, 0x3170, c);
+            NupCore.PutU64(b, 0x3178, cj);
+            NupCore.PutU64(b, 0x3180, cmax);
+            BitConverter.GetBytes((ushort)16).CopyTo(b, 0x3188);
+            formula = $"save 0x3080/0x3088/0x3148/0x3150={saveMiB} MiB，temporary 0x3168=128 MiB；" +
+                      $"cache 0x3170={cacheMiB} MiB / 0x3178={cj / MiB} MiB / 0x3180={cmax / MiB} MiB / 0x3188=16";
+            return b;
+        }
+
+        public static SurgicalPlan PlanFixNacp(string src, string dst, int saveMiB, int cacheMiB)
+        {
+            if (saveMiB < 1 || saveMiB > 8192 || cacheMiB < 1 || cacheMiB > 8192)
+                throw new ArgumentOutOfRangeException(nameof(saveMiB), "存档/缓存容量须在 1..8192 MiB 之间");
+            src = Path.GetFullPath(src); dst = Path.GetFullPath(dst);
+            if (SameFile(src, dst)) throw new InvalidDataException("修复必须输出为新文件，不能覆盖原件");
+            RequireSrc(src, out var info);
+            var p = new SurgicalPlan { Kind = SurgicalKind.FixNacp, SourcePath = src, OutputPath = dst,
+                Title = "完全补齐 NACP (TLV 0002 + 存档/缓存容量)",
+                Info = info, Toc = (byte[])info.Toc.Clone(), Sb = (byte[])info.Sb.Clone(), NewFileSize = info.Size };
+            p.DryRunLines.Add($"══ {p.Title}（只读计划）══");
+            p.DryRunLines.Add($"源包: {src}\n输出: {dst}");
+            if (info.TocOffset != 0x80)
+            {
+                Fail(p, "TOC 不在标准 0x80 位置；请先做「TOC 前置修复」");
+                return p;
+            }
+            var st = NupCore.Analyze(info, src);
+            using var ar = NupArchive.Open(src);
+
+            // Collect identity hints from the package's own meta TLVs / any valid NACP.
+            string name = null, publisher = null, version = null;
+            byte[] anyNacp = null, npdm = null;
+            foreach (var tp in st.Pkgs.OrderByDescending(x => x.Index == st.NewestIndex)
+                                      .ThenByDescending(x => x.Index == st.BaseIndex))
+            {
+                foreach (var t in tp.Tlvs)
+                {
+                    if (t.Type == 0x0005 && name == null) name = NupCore.CStr(t.Payload, 0, t.Payload.Length).Trim();
+                    else if (t.Type == 0x0006 && publisher == null) publisher = NupCore.CStr(t.Payload, 0, t.Payload.Length).Trim();
+                    else if (t.Type == 0x0004 && version == null)
+                    {
+                        string v = NupCore.CStr(t.Payload, 0, t.Payload.Length).Trim();
+                        if (NupCore.IsValidDisplayVersion(v)) version = v;
+                    }
+                    else if (t.Type == 0x0002 && anyNacp == null && NupCore.IsValidNacp(t.Payload)) anyNacp = t.Payload;
+                    else if ((t.Type == 0x0001 || t.Type == 0x0000) && npdm == null && NupCore.IsNpdmPayload(t.Payload)) npdm = t.Payload;
+                }
+            }
+            if (anyNacp != null)
+            {
+                var titles = NupCore.ReadNacpTitles(anyNacp);
+                if (string.IsNullOrEmpty(name))
+                    for (int i = 0; i < 16 && string.IsNullOrEmpty(name); i++) name = titles[i, 0];
+                if (string.IsNullOrEmpty(publisher))
+                    for (int i = 0; i < 16 && string.IsNullOrEmpty(publisher); i++) publisher = titles[i, 1];
+                if (version == null)
+                {
+                    string v = NupCore.CStr(anyNacp, 0x3060, 0x10).Trim();
+                    if (NupCore.IsValidDisplayVersion(v)) version = v;
+                }
+            }
+            if (npdm == null)
+            {
+                int nfi = ar.Files.FindIndex(f => f.Name.EndsWith("main.npdm", StringComparison.OrdinalIgnoreCase));
+                if (nfi >= 0 && (ulong)ar.Files[nfi].Size <= (32u << 20))
+                {
+                    using var s = ar.OpenFile(nfi);
+                    npdm = ReadAll(s, (int)ar.Files[nfi].Size);
+                }
+            }
+            bool npdmOwnerOk = TryReadNpdmSaveOwner(npdm, out ulong npdmOwner);
+            p.DryRunLines.Add($"身份来源: name={(name ?? "(无)")}, publisher={(publisher ?? "(无)")}, version={(version ?? "(无)")}");
+            if (string.IsNullOrEmpty(publisher))
+                p.DryRunLines.Add("注意: 包内无发行商（TLV 0006 与 NACP 均为空），TLV 0006 不补；不影响启动与存档容量");
+            p.DryRunLines.Add($"save_data_owner_id: {(npdmOwnerOk ? $"从 main.npdm ACI0 FAC 解析 0x{npdmOwner:X16}" : "NPDM 未解析到，回退自身 Title ID")}");
+
+            var nextByPkg = new Dictionary<int, byte[]>();
+            var targets = st.Pkgs.Where(tp => ar.Packages[tp.Index].Kind <= 1 &&
+                (!tp.Tlvs.Any(t => t.Type == 0x0002) ||
+                 NacpCapacityIsFallback(tp.Tlvs.First(t => t.Type == 0x0002).Payload))).ToList();
+            if (targets.Count == 0)
+            {
+                Fail(p, "未检出缺失 TLV 0002 或存档/缓存容量不足的 base/update pkg，无需修复");
+                return p;
+            }
+            foreach (var tp in targets)
+            {
+                int idx = tp.Index;
+                ulong pid = ar.Packages[idx].TitleId;
+                ulong owner = npdmOwnerOk ? npdmOwner : pid;
+                if (string.IsNullOrEmpty(name))
+                {
+                    Fail(p, $"pkg{idx} 缺少游戏名（TLV 0005 与 NACP 均为空）；请先在「信息修改/压制nup」页填写游戏名再执行");
+                    return p;
+                }
+                string ver = version;
+                if (ver == null)
+                {
+                    uint v = ar.Packages[idx].Version;
+                    ver = $"{(v >> 16) & 0xFF}.{(v >> 8) & 0xFF}.{v & 0xFF}";
+                }
+                byte[] existing = tp.Tlvs.FirstOrDefault(t => t.Type == 0x0002)?.Payload;
+                string formula;
+                byte[] nacp = BuildCompleteNacp(existing, name, publisher, ver, pid, owner, saveMiB, cacheMiB, out formula);
+                nextByPkg[idx] = nacp;
+                p.DryRunLines.Add($"pkg{idx} (0x{pid:X16}) TLV 0002: {(existing == null ? "缺失 → 新增 16 KiB 完整 control.nacp" : "容量不足 → 原地升级容量字段")}");
+                p.DryRunLines.Add($"  {formula}");
+                if (existing == null)
+                {
+                    p.DryRunLines.Add($"  0x3025=1, 0x3035=2, 0x3036=1, 0x3038=0x{pid:X16}, 0x3060=\"{ver}\", " +
+                                      $"0x3070=0x{pid + 0x1000:X16}, 0x3078=0x{owner:X16}");
+                }
+                var tlvs = tp.Tlvs.Select(t => new Tlv(t.Type, t.Payload)).ToList();
+                int t2 = tlvs.FindIndex(t => t.Type == 0x0002);
+                if (t2 >= 0) tlvs[t2] = new Tlv(0x0002, nacp); else tlvs.Add(new Tlv(0x0002, nacp));
+                if (!tlvs.Any(t => t.Type == 0x0004)) tlvs.Add(new Tlv(0x0004, Encoding.UTF8.GetBytes(ver)));
+                if (!tlvs.Any(t => t.Type == 0x0006) && !string.IsNullOrEmpty(publisher))
+                    tlvs.Add(new Tlv(0x0006, Encoding.UTF8.GetBytes(publisher)));
+                int z = tlvs.FindIndex(t => t.Type == 0x0000 && NupCore.IsNpdmPayload(t.Payload));
+                if (z >= 0 && !tlvs.Any(t => t.Type == 0x0001)) tlvs[z] = new Tlv(0x0001, tlvs[z].Payload);
+                byte[] meta = NupCore.PackTlvs(tlvs);
+                var pkg = info.Pkgs[idx];
+                bool inplace = meta.Length <= pkg.MetaSize;
+                ulong off = inplace ? pkg.MetaOffset : Align16((ulong)info.Size);
+                if (!inplace) p.NewFileSize = (long)(off + (ulong)meta.Length);
+                NupCore.PutU64(p.Toc, pkg.Rec + 0x20, off);
+                NupCore.PutU32(p.Toc, pkg.Rec + 0x28, (uint)meta.Length);
+                p.MetaWrites.Add(new MetaWrite { Offset = off, Data = meta,
+                    Note = $"pkg{idx} meta TLV 0002/0004/0006 ({meta.Length:N0} B)" });
+                p.DryRunLines.Add($"  meta: {pkg.MetaSize:N0} → {meta.Length:N0} B，{(inplace ? "原地写入" : $"追加到 {off:N0}，sb.file_size={p.NewFileSize:N0}")}");
+            }
+            // Sync internal 16 KiB control.nacp file records so TLV and archive NACP agree.
+            var seenGroups = new HashSet<(ulong, ulong)>();
+            int fileHits = 0;
+            for (int fi = 0; fi < ar.Files.Count; fi++)
+            {
+                var f = ar.Files[fi];
+                if (f.Size != NupCore.NacpSize || !seenGroups.Add((f.Offset, f.Stored))) continue;
+                byte[] cur;
+                using (var s = ar.OpenFile(fi)) { cur = ReadAll(s, NupCore.NacpSize); }
+                if (!NupCore.IsValidNacp(cur) || !NacpCapacityIsFallback(cur)) continue;
+                int ownerPkg = nextByPkg.Keys.FirstOrDefault(k => ar.Packages[k].Files.Values.Contains(fi));
+                if (!nextByPkg.ContainsKey(ownerPkg)) ownerPkg = nextByPkg.Keys.First();
+                byte[] next = nextByPkg[ownerPkg];
+                try
+                {
+                    var patch = BuildInlinePatch(info, p.Toc, ar, fi, next, p.DryRunLines);
+                    if (patch.NewOffset != patch.OldOffset || patch.NewSize != patch.OldSize)
+                        p.NewFileSize = Math.Max(p.NewFileSize, (long)(patch.NewOffset + patch.NewStored));
+                    p.Patches.Add(patch);
+                    foreach (int gi in patch.Group) p.AllPatchedIndices.Add(gi);
+                    fileHits++;
+                }
+                catch (InvalidDataException ex)
+                {
+                    p.DryRunLines.Add($"  file #{fi} {f.Name}: 跳过同步（{ex.Message}）");
+                }
+            }
+            p.DryRunLines.Add("────────────────────────────────────────");
+            p.DryRunLines.Add($"共补齐 {targets.Count} 个 pkg 的 meta TLV、同步 {fileHits} 条 internal NACP 文件记录；" +
+                              $"TOC SHA-256{(p.NewFileSize != info.Size ? $"、sb.file_size={p.NewFileSize:N0}" : "")} 同步更新，UUID 不变");
+            p.DryRunLines.Add("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF");
+            FinalizeToc(p, false);
+            p.CanExecute = true;
             return p;
         }
 

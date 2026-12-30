@@ -89,6 +89,8 @@ public partial class Form1 : Form
     private TextBox txtDiagReport = null;
     private Button btnDiagRun = null, btnDiagFix = null, btnDiagToc = null, btnDiagCancel = null;
     private Button btnDiagFixVersion = null, btnDiagFixStartup = null, btnDiagFixChinese = null;
+    private Button btnDiagFixNacp = null;
+    private TextBox txtDiagSaveMiB = null, txtDiagCacheMiB = null;
     private Button btnDiagReplacePreview = null, btnDiagReplaceRun = null, btnDiagDonorBrowse = null;
     private ComboBox cmbDiagTarget = null;
     private TextBox txtDiagDonor = null;
@@ -1187,6 +1189,27 @@ public partial class Form1 : Form
         fixBar.Controls.Add(btnDiagFixChinese);
         AddStack(stack, CenteredBar(fixBar), RowH + 8);
 
+        // NACP 补齐行：存档/缓存容量可自定义，默认 512 / 1024 MiB 高于 HOME 兜底值（Case O）
+        Label SmallLabel(string text) => new Label
+        { Text = text, AutoSize = true, Font = Font, Margin = new Padding(0, 0, 6, 0) };
+        TextBox NumBox(int w, string val) => new TextBox
+        { Text = val, Width = w, Height = RowH, Font = Font, TextAlign = HorizontalAlignment.Center,
+          Margin = new Padding(0, 0, 6, 0) };
+        var nacpBar = NewBar(false);
+        txtDiagSaveMiB = NumBox(64, NupSurgicalFix.DefaultSaveMiB.ToString());
+        txtDiagCacheMiB = NumBox(64, NupSurgicalFix.DefaultCacheMiB.ToString());
+        nacpBar.Controls.Add(SmallLabel("NACP 补齐:  存档"));
+        nacpBar.Controls.Add(txtDiagSaveMiB);
+        nacpBar.Controls.Add(SmallLabel("MiB    ｜    缓存"));
+        nacpBar.Controls.Add(txtDiagCacheMiB);
+        nacpBar.Controls.Add(SmallLabel("MiB"));
+        btnDiagFixNacp = MakeButton("完全补齐 NACP", 145, (s, e) =>
+            RunSurgicalRepair(SurgicalKind.FixNacp, null, null, "_nacpfix.nup", false));
+        nacpBar.Controls.Add(btnDiagFixNacp);
+        txtDiagSaveMiB.TextChanged += (s, e) => UpdateModeUi();
+        txtDiagCacheMiB.TextChanged += (s, e) => UpdateModeUi();
+        AddStack(stack, CenteredBar(nacpBar), RowH + 8);
+
         // 文件级定点替换：用坏文件列表或任意内部路径作目标，用同 title 旧版本 .nup / 本地完好文件作 donor
         AddStack(stack, MakeLabel("定点替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；donor 可为同 title 旧版本 .nup 或本地完好文件。", true), 22);
         var rowTarget = new TableLayoutPanel
@@ -1623,6 +1646,7 @@ public partial class Form1 : Form
                     diagStatus.Text = $"诊断完成：{report.FailCount} 项 FAIL / {report.WarnCount} 项 WARN" +
                         (report.CanFixS2eUnder ? "（可修复 S2E under 命名空间）" : "") +
                         (tocPlan != null && tocPlan.CanRelocate ? "（可 TOC 前置修复）" : "") +
+                        (report.NeedNacpFix ? "（可完全补齐 NACP）" : "") +
                         (report.BadFileIndices.Count > 0 ? $"（{report.BadFileIndices.Count} 个文件摘要异常，可定点替换）" : "");
                     SetDiagProgress(100);
                     UpdateModeUi();
@@ -1724,6 +1748,16 @@ public partial class Form1 : Form
         { MessageBox.Show(this, "请先完成诊断，再按结果点修复按钮", "游戏诊断与修复", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string src = rep.Path;
         string dst = SuggestDiagFixOutput(src, suffix);
+        int saveMiB = 0, cacheMiB = 0;
+        if (kind == SurgicalKind.FixNacp &&
+            (!int.TryParse(txtDiagSaveMiB?.Text.Trim(), out saveMiB) ||
+             !int.TryParse(txtDiagCacheMiB?.Text.Trim(), out cacheMiB) ||
+             saveMiB < 1 || saveMiB > 8192 || cacheMiB < 1 || cacheMiB > 8192))
+        {
+            MessageBox.Show(this, "存档与缓存大小须为 1..8192 之间的 MiB 整数", "游戏诊断与修复",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
         var plan = reusePlan;
         if (plan != null && plan.CanExecute)
         {
@@ -1751,6 +1785,7 @@ public partial class Form1 : Form
                         SurgicalKind.FixStartupUser => NupSurgicalFix.PlanFixNacpFlags(src, dst, SurgicalKind.FixStartupUser),
                         SurgicalKind.AddChineseLangBits => NupSurgicalFix.PlanFixNacpFlags(src, dst, SurgicalKind.AddChineseLangBits),
                         SurgicalKind.ReplaceFile => NupSurgicalFix.PlanReplaceFile(src, target, donor, dst),
+                        SurgicalKind.FixNacp => NupSurgicalFix.PlanFixNacp(src, dst, saveMiB, cacheMiB),
                         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
                     };
                 }
@@ -2169,6 +2204,13 @@ public partial class Form1 : Form
             NupSurgicalFix.ParseDisplayVersion(lastDiagReport.SuggestedDisplayVersion).HasValue;
         if (btnDiagFixStartup != null) btnDiagFixStartup.Enabled = diagReady && lastDiagReport.NeedStartupUserFix;
         if (btnDiagFixChinese != null) btnDiagFixChinese.Enabled = diagReady && lastDiagReport.NeedChineseLangBits;
+        if (btnDiagFixNacp != null)
+        {
+            int sm, cm;
+            bool numbers = int.TryParse(txtDiagSaveMiB?.Text.Trim(), out sm) && sm >= 1 && sm <= 8192 &&
+                           int.TryParse(txtDiagCacheMiB?.Text.Trim(), out cm) && cm >= 1 && cm <= 8192;
+            btnDiagFixNacp.Enabled = diagReady && lastDiagReport.NeedNacpFix && numbers;
+        }
         if (btnDiagReplacePreview != null) btnDiagReplacePreview.Enabled = diagReady &&
             !string.IsNullOrWhiteSpace(cmbDiagTarget?.Text) && !string.IsNullOrWhiteSpace(txtDiagDonor?.Text);
         if (btnDiagReplaceRun != null) btnDiagReplaceRun.Enabled = diagReady &&

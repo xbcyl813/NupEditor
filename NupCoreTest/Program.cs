@@ -412,6 +412,13 @@ class Program
                         diagRow.GetColumn(((Control)F("btnDiagRun")).Parent) != 2 ||
                         diagRow.ColumnStyles[1].SizeType != System.Windows.Forms.SizeType.Percent)
                         throw new Exception("全量 SHA-256 校验复选框应居左、「开始诊断 / 取消诊断」按钮应居右（中间弹性留白）");
+                    foreach (string c in new[] { "btnDiagFixNacp", "txtDiagSaveMiB", "txtDiagCacheMiB" })
+                        if (!InTab((Control)F(c), topTabs.TabPages[2]))
+                            throw new Exception(c + " 应位于「游戏诊断与修复」页");
+                    if (((System.Windows.Forms.TextBox)F("txtDiagSaveMiB")).Text != "512" ||
+                        ((System.Windows.Forms.TextBox)F("txtDiagCacheMiB")).Text != "1024" ||
+                        ((System.Windows.Forms.Button)F("btnDiagFixNacp")).Enabled)
+                        throw new Exception("NACP 补齐默认容量应为 512/1024 MiB 且未诊断时按钮禁用");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtOrderOut")).Text.Contains("_reordered.nup"))
                         throw new Exception("重组输出路径提示应显示 _reordered.nup");
                     var promptMethod = typeof(Form1).GetMethod("BuildHomeOrderPrompt",
@@ -2140,7 +2147,8 @@ class Program
             }
 
             if (args.Length >= 1 && (args[0] == "test-surgical-fix" || args[0] == "test-version-zero" ||
-                                     args[0] == "test-nacp-flags" || args[0] == "test-diag-extra"))
+                                     args[0] == "test-nacp-flags" || args[0] == "test-diag-extra" ||
+                                     args[0] == "test-nacp-fix"))
             {
                 string mode = args[0];
                 string root = Path.Combine(Path.GetTempPath(), "nup_surg_" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -2326,6 +2334,93 @@ class Program
                         if (rep.FileNames.Count != rep.FileCount || rep.FileNames.Count < 3)
                             throw new Exception("诊断报告应填充文件名列表供定点替换下拉使用");
                         Console.WriteLine("PASS: B 档只读诊断增强（版本四处一致性 / NSO 段头 / FileNames 列表）");
+                    }
+                    else if (mode == "test-nacp-fix")
+                    {
+                        // 模拟 Case O：meta 缺 TLV 0002，仅有 NPDM/名称/发行商，NPDM ACI0 FAC 带 S1 save owner
+                        const ulong MiB = 1024UL * 1024;
+                        ulong pid = 0x04008A90274EC000UL, saveOwner = 0x0100D71004694000UL;
+                        string src = Path.Combine(root, "mc_src");
+                        Directory.CreateDirectory(Path.Combine(src, "base", "exefs"));
+                        Directory.CreateDirectory(Path.Combine(src, "base", "romfs"));
+                        byte[] npdm = new byte[0x440];
+                        System.Text.Encoding.ASCII.GetBytes("META").CopyTo(npdm, 0);
+                        BitConverter.GetBytes(0x80u).CopyTo(npdm, 0x70);
+                        BitConverter.GetBytes(0x40u).CopyTo(npdm, 0x74);
+                        BitConverter.GetBytes(0x140u).CopyTo(npdm, 0x78);
+                        BitConverter.GetBytes(0x300u).CopyTo(npdm, 0x7C);
+                        System.Text.Encoding.ASCII.GetBytes("ACI0").CopyTo(npdm, 0x80);
+                        BitConverter.GetBytes(pid).CopyTo(npdm, 0x90);
+                        BitConverter.GetBytes(0x40u).CopyTo(npdm, 0xA0); // ACI0 FAC offset -> 0xC0
+                        BitConverter.GetBytes(0x40u).CopyTo(npdm, 0xA4); // FAC size
+                        npdm[0xC0] = 1;                                    // FAC version
+                        BitConverter.GetBytes(1UL).CopyTo(npdm, 0xC4);    // FS flags (no device save)
+                        BitConverter.GetBytes(0x20u).CopyTo(npdm, 0xD4);  // SaveDataOwnerInfo offset -> 0xE0
+                        BitConverter.GetBytes(0x20u).CopyTo(npdm, 0xD8);  // SaveDataOwnerInfo size
+                        BitConverter.GetBytes(1u).CopyTo(npdm, 0xE0);     // SaveDataOwnerIdCount
+                        npdm[0xE4] = 3;                                    // ReadWrite
+                        BitConverter.GetBytes(saveOwner).CopyTo(npdm, 0xE8);
+                        System.Text.Encoding.ASCII.GetBytes("ACID").CopyTo(npdm, 0x340);
+                        BitConverter.GetBytes(0x0400000000010000UL).CopyTo(npdm, 0x350);
+                        BitConverter.GetBytes(0x04FFFFFFFFFFFFFFUL).CopyTo(npdm, 0x358);
+                        byte[] payload = Enumerable.Range(0, 4096).Select(i => (byte)(i * 7)).ToArray();
+                        File.WriteAllBytes(Path.Combine(src, "base", "exefs", "main.npdm"), npdm);
+                        File.WriteAllBytes(Path.Combine(src, "base", "romfs", "payload.bin"), payload);
+                        string meta = "[[1,\"" + Convert.ToBase64String(npdm) + "\"],[" +
+                                      "5,\"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Minecraft Switch 2 Edition")) + "\"],[" +
+                                      "6,\"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Mojang Studios")) + "\"],[" +
+                                      "8,\"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Minecraft Switch 2 Edition")) + "\"]]";
+                        File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
+                            "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"04008A90274EC000\",\"version\":262144,\"kind\":1,\"flags\":1,\"metadata\":" + meta + "}]}");
+                        string nup = Path.Combine(src, "in.nup");
+                        NupArchive.Pack(src, nup, new PackOptions { Level = 3, Verify = true });
+                        var before = NupCore.Inspect(nup);
+                        var rep = NupDiagnostics.Run(nup);
+                        if (!rep.NeedNacpFix || !rep.Items.Any(x => x.Section == "NACP 完整性" && x.Level == DiagLevel.Fail))
+                            throw new Exception("缺 TLV 0002 应诊断 FAIL 并置 NeedNacpFix:\n" + string.Join("\n", rep.Lines));
+                        string dst = Path.Combine(root, "nacpfix.nup");
+                        var plan = NupSurgicalFix.PlanFixNacp(nup, dst, 512, 1024);
+                        if (!plan.CanExecute || !plan.DryRunLines.Any(l => l.Contains("0100D71004694000")))
+                            throw new Exception("NACP 补齐计划应可执行并从 NPDM 解析出 save owner: " + plan.Reason);
+                        NupSurgicalFix.Execute(plan);
+                        var after = NupCore.Inspect(dst);
+                        if (!after.Uuid.SequenceEqual(before.Uuid))
+                            throw new Exception("补齐 NACP 不应改变 UUID");
+                        using (var ar = NupArchive.Open(dst))
+                        {
+                            var tlvs = ar.Packages[0].Tlvs;
+                            if (!tlvs.Any(t => t.Type == 0x0002) || !tlvs.Any(t => t.Type == 0x0004) ||
+                                !tlvs.Any(t => t.Type == 0x0006))
+                                throw new Exception("meta TLV 0002/0004/0006 应全部补齐，实际: " +
+                                    string.Join(", ", tlvs.Select(t => $"{t.Type:X4}({t.Payload.Length}B)")));
+                            byte[] nacp = tlvs.First(t => t.Type == 0x0002).Payload;
+                            if (nacp.Length != NupCore.NacpSize) throw new Exception("NACP 应为 16 KiB");
+                            if (NupCore.U64(nacp, 0x3080) != 512 * MiB || NupCore.U64(nacp, 0x3088) != 512 * MiB ||
+                                NupCore.U64(nacp, 0x3148) != 512 * MiB || NupCore.U64(nacp, 0x3150) != 512 * MiB ||
+                                NupCore.U64(nacp, 0x3170) != 1024 * MiB || NupCore.U64(nacp, 0x3178) != 256 * MiB ||
+                                NupCore.U64(nacp, 0x3180) != 2560 * MiB || NupCore.U16(nacp, 0x3188) != 16)
+                                throw new Exception("存档/缓存容量字段与默认 512/1024 MiB 推导不符");
+                            if (NupCore.U64(nacp, 0x3038) != pid || NupCore.U64(nacp, 0x3078) != saveOwner ||
+                                NupCore.U64(nacp, 0x3070) != pid + 0x1000 || nacp[0x3025] != 1)
+                                throw new Exception("身份字段（含 NPDM save owner）未正确写入");
+                            if (NupCore.CStr(nacp, 0x3060, 0x10).Trim() != "4.0.0")
+                                throw new Exception("display version 应为 4.0.0");
+                            var titles = NupCore.ReadNacpTitles(nacp);
+                            if (titles[0, 0] != "Minecraft Switch 2 Edition" || titles[0, 1] != "Mojang Studios")
+                                throw new Exception("16 槽名称/发行商未从 TLV 0005/0008 补齐");
+                            using var s = ar.OpenFile(ar.Packages[0].Files["romfs/payload.bin"]);
+                            using var ms = new MemoryStream(); s.CopyTo(ms);
+                            if (!ms.ToArray().SequenceEqual(payload)) throw new Exception("payload 发生变化");
+                        }
+                        // 模拟的是 Minecraft S2E 布局，缺 merged_romfs 四标记是会出现的已知 WARN（Case O 已证不影响启动）
+                        var repAfter = NupDiagnostics.Run(dst, fullSha: true);
+                        if (repAfter.FailCount != 0 || repAfter.NeedNacpFix ||
+                            !repAfter.Items.Any(x => x.Section == "NACP 完整性" && x.Level == DiagLevel.Ok))
+                            throw new Exception("修复后应 0 FAIL、NACP 完整性 PASS、NeedNacpFix=false:\n" +
+                                                string.Join("\n", repAfter.Lines));
+                        if (!NupDiagnostics.Run(nup).NeedNacpFix)
+                            throw new Exception("原件不应被改写");
+                        Console.WriteLine("PASS: 完全补齐 NACP（缺 TLV 0002 → 默认 512/1024 MiB、NPDM save owner、TLV 0004/0006、UUID 不变、payload 0 DIFF、全量 SHA 通过、0 FAIL）");
                     }
                 }
                 finally { try { Directory.Delete(root, true); } catch { } }
