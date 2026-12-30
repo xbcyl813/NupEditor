@@ -14,7 +14,7 @@ The window title is `NUP 管理器 v1.0.5  2026-12-30`; the assembly and executa
   - Completing missing or incomplete NACP fields, including save/cache capacities and language options, with user-editable capacities.
   - One-click repair for games displaying version 0.0.0.
   - Safe fixes for missing startup-user and language settings.
-  - Targeted replacement for damaged files, using an older copy of the same game or a local intact file.
+  - Replacing damaged files with an intact copy from an older version of the same game or a local file.
   - Fixing tail-directory layout issues that can cause installation errors; file reordering is suggested when there is not enough room.
   - Opt-in full file verification to check every file in the package when needed.
 - **Game file reordering**: Rearranges files in the standard order to fix installation or recognition issues in games with DLC / Switch 2 Edition; prompts before save-as and packing when reordering is needed, and always keeps source files read-only.

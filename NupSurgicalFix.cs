@@ -180,13 +180,13 @@ namespace NupEditor
             public static DonorSource Open(string path, string hintPath)
             {
                 path = Path.GetFullPath(path);
-                if (!File.Exists(path)) throw new FileNotFoundException(L10n.T("找不到 donor 文件"), path);
+                if (!File.Exists(path)) throw new FileNotFoundException(L10n.T("找不到来源文件"), path);
                 var d = new DonorSource();
                 if (path.EndsWith(".nup", StringComparison.OrdinalIgnoreCase))
                 {
                     d.FromNup = true;
                     d._ar = NupArchive.Open(path);
-                    d._fi = ResolveIndex(d._ar, hintPath, L10n.T("donor 包"));
+                    d._fi = ResolveIndex(d._ar, hintPath, L10n.T("来源包"));
                     var f = d._ar.Files[d._fi];
                     d.Size = (long)f.Size;
                     d.Codec = f.Codec;
@@ -254,7 +254,7 @@ namespace NupEditor
             public byte[] ReadStored()
             {
                 if (!FromNup || StoredLen > MaxCompressedPatch)
-                    throw new InvalidDataException(L10n.T("无法读取 donor 的原始 stored 字节"));
+                    throw new InvalidDataException(L10n.T("无法读取来源文件的原始数据"));
                 byte[] buf = new byte[(int)StoredLen];
                 using var fs = new FileStream(_ar.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, CopyBuf);
                 fs.Position = (long)_ar.Files[_fi].Offset;
@@ -314,18 +314,18 @@ namespace NupEditor
                 Kind = SurgicalKind.ReplaceFile,
                 SourcePath = src,
                 OutputPath = dst,
-                Title = L10n.T("文件级定点替换"),
+                Title = L10n.T("文件替换"),
                 Info = info,
                 Toc = (byte[])info.Toc.Clone(),
                 Sb = (byte[])info.Sb.Clone(),
                 NewFileSize = info.Size,
             };
-            p.DryRunLines.Add(L10n.T("══ 文件级定点替换计划（只读，原件保持不变）══"));
+            p.DryRunLines.Add(L10n.T("══ 文件替换计划（只读，原件保持不变）══"));
             p.DryRunLines.Add(L10n.T("源包: {0}", (src)));
             p.DryRunLines.Add(L10n.T("输出: {0}", (dst)));
             if (info.TocOffset != 0x80)
             {
-                Fail(p, L10n.T("TOC 不在标准 0x80 位置；请先在「游戏诊断与修复」页做「TOC 前置修复」，再执行定点替换"));
+                Fail(p, L10n.T("TOC 不在标准 0x80 位置；请先在「游戏诊断与修复」页做「TOC 前置修复」，再执行文件替换"));
                 return p;
             }
             using (var ar = NupArchive.Open(src))
@@ -349,7 +349,7 @@ namespace NupEditor
                 p.DryRunLines.Add(L10n.T("原记录: size={0} stored={1} codec={2} offset={3} sha={4}", L10n.Fmt((f.Size), "N0"), L10n.Fmt((f.Stored), "N0"), (f.Codec), L10n.Fmt((f.Offset), "N0"), (Hex(f.Sha))));
 
                 using var donor = DonorSource.Open(donorPath, path);
-                p.DryRunLines.Add($"donor: {donorPath}  size={donor.Size:N0} sha={Hex(donor.Sha)}" +
+                p.DryRunLines.Add(L10n.T("来源文件: {0}", (donorPath)) + $"  size={donor.Size:N0} sha={Hex(donor.Sha)}" +
                                   (donor.FromNup ? L10n.T(" (nup 内 codec={0})", (donor.Codec)) : L10n.T(" (本地文件)")));
 
                 var patch = new FilePatch
@@ -472,10 +472,10 @@ namespace NupEditor
             while ((n = src.Read(buf, 0, buf.Length)) > 0)
             {
                 total += n;
-                if (total > expected) throw new InvalidDataException(L10n.T("donor payload 超出声明长度"));
+                if (total > expected) throw new InvalidDataException(L10n.T("来源文件 payload 超出声明长度"));
                 dst.Write(buf, 0, n);
             }
-            if (total != expected) throw new InvalidDataException(L10n.T("donor payload 长度 {0} != {1}", (total), (expected)));
+            if (total != expected) throw new InvalidDataException(L10n.T("来源文件 payload 长度 {0} != {1}", (total), (expected)));
         }
 
         // ---------- A2: pkg.version == 0 ----------
@@ -1092,13 +1092,13 @@ namespace NupEditor
                                 Check(ct);
                                 written += n;
                                 if (written > (long)patch.NewSize)
-                                    throw new InvalidDataException(L10n.T("donor payload 超出新记录声明大小"));
+                                    throw new InvalidDataException(L10n.T("来源文件 payload 超出新记录声明大小"));
                                 if (patch.InPlace && written > (long)patch.NewStored)
-                                    throw new InvalidDataException(L10n.T("donor payload 超出原 extent 容量"));
+                                    throw new InvalidDataException(L10n.T("来源文件 payload 超出原 extent 容量"));
                                 sha.AppendData(buf, 0, n);
                                 f.Write(buf, 0, n);
                             }
-                            if (written != (long)patch.NewSize) throw new InvalidDataException(L10n.T("donor payload 长度不符"));
+                            if (written != (long)patch.NewSize) throw new InvalidDataException(L10n.T("来源文件 payload 长度不符"));
                         }
                         else if (patch.StoredBytes != null)
                         {

@@ -14,7 +14,7 @@
   - 补齐缺失或不完整的 NACP 字段，含存档、缓存容量与语言选项，容量可按需要填写。
   - 修复版本号显示为 0.0.0 的问题。
   - 修复启动用户与语言选项缺失的问题。
-  - 文件损坏时的定点替换，可用同游戏旧版本或本地完好文件替换有问题的部分。
+  - 文件损坏时的文件替换，可用同游戏旧版本或本地完好文件替换有问题的部分。
   - 修复尾部目录位置问题，改善部分游戏安装报错；头部空间不足时可改用文件重组。
   - 按需开启全量文件校验，逐文件核对包内数据。
 - **游戏文件重组**：按标准顺序重新整理包内文件，解决带 DLC / Switch 2 Edition 游戏的安装或识别问题；另存与压制前会提示是否需要重组，原件始终只读。
@@ -47,7 +47,7 @@ dotnet build NupCoreTest/NupCoreTest.csproj -c Release
 dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- test-ui-mode
 ```
 
-`NupCoreTest` 包含 UI 布局与四页结构、图标命名、Title ID 派生、GB 商店标题过滤、元数据读写、出版社、归档压制/解包、S2E 包归属校验、完整性诊断与修复、文件夹元数据、长标题 TLV 0004、packed NACP、TLV 0000 NPDM 规范化、尾部 TOC 诊断与轻量前置修复、定点替换 / 版本 0.0.0 / NACP 字段修复 / 完全补齐 NACP（含 NPDM save owner 解析）、B 档只读诊断增强、中英双语与系统语言自动判定等 22 项核心回归，以及 `test-pack-homedirect-synth`（重组压制与另存串联）、`test-homeorder-estimate` / `test-homeorder-apply`、`test-surgical-file <nup> <目标> <donor> <输出>` 等专项模式；另可用 `test-diagnose-file <nup> [--full-sha]` 对任意文件做只读诊断。
+`NupCoreTest` 包含 UI 布局与四页结构、图标命名、Title ID 派生、GB 商店标题过滤、元数据读写、出版社、归档压制/解包、S2E 包归属校验、完整性诊断与修复、文件夹元数据、长标题 TLV 0004、packed NACP、TLV 0000 NPDM 规范化、尾部 TOC 诊断与轻量前置修复、文件替换 / 版本 0.0.0 / NACP 字段修复 / 完全补齐 NACP（含 NPDM save owner 解析）、B 档只读诊断增强、中英双语与系统语言自动判定等 22 项核心回归，以及 `test-pack-homedirect-synth`（重组压制与另存串联）、`test-homeorder-estimate` / `test-homeorder-apply`、`test-surgical-file <nup> <目标> <donor> <输出>` 等专项模式；另可用 `test-diagnose-file <nup> [--full-sha]` 对任意文件做只读诊断。
 
 ## 文档
 
@@ -62,7 +62,7 @@ dotnet run --project NupCoreTest/NupCoreTest.csproj -c Release --no-build -- tes
 | `NupCore.cs` | NUP 元数据解析、角色判定、NACP/TLV 构造与回写 |
 | `NupArchive.cs` | NUP 容器读取、解包、压制与校验 |
 | `NupDiagnostics.cs` | 只读诊断（容器 / TOC / S2E / NPDM / NSO / 版本 / NACP 完整性 / 语言 / 全量 SHA-256）与 S2E under 命名空间修复 |
-| `NupSurgicalFix.cs` | 定点修复引擎：文件级定点替换、version 0.0.0、NACP 0x3025/0x302C 安全修复、完全补齐 NACP（TLV 0002 + 存档/缓存容量 + NPDM save owner），统一 dry-run / `.partial` 原子提交 / 全量复验 |
+| `NupSurgicalFix.cs` | 定点修复引擎：文件替换、version 0.0.0、NACP 0x3025/0x302C 安全修复、完全补齐 NACP（TLV 0002 + 存档/缓存容量 + NPDM save owner），统一 dry-run / `.partial` 原子提交 / 全量复验 |
 | `NupHomeOrder.cs` | HOME 单调顺序只读估算与 copy-on-write 重组复验 |
 | `NupTocRelocate.cs` | 尾部 TOC 前置轻量修复与全量 SHA-256 复验 |
 | `TitleIdLookup.cs` | 官方 eShop 查询、候选接口与页面解析 |

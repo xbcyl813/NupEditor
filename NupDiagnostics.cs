@@ -760,7 +760,7 @@ namespace NupEditor
                         L10n.T("文件 #{0}（{1}）size={2} codec={3} 摘要不符", (idx), (f.Name), L10n.Fmt((f.Size), "N0"), (f.Codec)),
                         L10n.T("记录 sha={0}\n实际 sha={1}\n", (Hex(f.Sha)), (Hex(actual))) +
                         L10n.T("SeedSwap 安装此文件时会报 'fails its checksum: the dump is damaged'；") +
-                        L10n.T("可在同 title 的旧版本包中查找同名同大小且记录/实际 SHA 均吻合的完好副本，点本页「执行定点替换」只替换这一条记录并全量复验；") +
+                        L10n.T("可在同 title 的旧版本包中查找同名同大小且记录/实际 SHA 均吻合的完好副本，点本页「执行文件替换」只替换这一条记录并全量复验；") +
                         L10n.T("否则需重新获取干净来源后压制"));
                     bad++;
                 }
@@ -771,7 +771,7 @@ namespace NupEditor
                     L10n.T("已逐文件校验 {0} 字节（含 codec 1/2 解压流）", L10n.Fmt((checkedBytes), "N0")));
             else
                 Add(r, DiagLevel.Info, L10n.T("全量摘要"), L10n.T("{0}/{1} 条文件记录摘要不符（明细见上方各 FAIL）", (bad), (n)),
-                    L10n.T("file 记录 sha256 与实际 payload 不一致：按 §9 Case F 解包 → 压制重建，或用同 SHA 完好副本定点替换并全量复验"));
+                    L10n.T("file 记录 sha256 与实际 payload 不一致：按 §9 Case F 解包 → 压制重建，或用同 SHA 完好副本执行文件替换并全量复验"));
             pct?.Report(95);
         }
 

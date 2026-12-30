@@ -1258,8 +1258,8 @@ public partial class Form1 : Form
         txtDiagCacheMiB.TextChanged += (s, e) => UpdateModeUi();
         AddStack(stack, CenteredBar(nacpBar), RowH + 8);
 
-        // 文件级定点替换：用坏文件列表或任意内部路径作目标，用同 title 旧版本 .nup / 本地完好文件作 donor
-        AddStack(stack, MakeLabel(L10n.T("定点替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；donor 可为同 title 旧版本 .nup 或本地完好文件。"), true), 22);
+        // 文件替换：用坏文件列表或任意内部路径作目标，用同游戏旧版本 .nup / 本地完好文件作来源文件
+        AddStack(stack, MakeLabel(L10n.T("文件替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；来源文件可为同游戏旧版本 .nup 或本地完好文件。"), true), 22);
         var rowTarget = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty,
@@ -1273,7 +1273,7 @@ public partial class Form1 : Form
             Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Font = Font,
             Margin = new Padding(0, 0, 6, 0),
         };
-        btnDiagReplacePreview = MakeButton(L10n.T("预览定点替换计划"), 150, (s, e) =>
+        btnDiagReplacePreview = MakeButton(L10n.T("预览文件替换计划"), 150, (s, e) =>
             RunSurgicalRepair(SurgicalKind.ReplaceFile, cmbDiagTarget.Text, txtDiagDonor.Text.Trim(), "_pakfix.nup", true));
         rowTarget.Controls.Add(MakeLabel(L10n.T("替换目标:"), false), 0, 0);
         rowTarget.Controls.Add(cmbDiagTarget, 1, 0);
@@ -1292,16 +1292,20 @@ public partial class Form1 : Form
         txtDiagDonor = new TextBox { Dock = DockStyle.Fill, Font = Font, Margin = new Padding(0, 0, 6, 0) };
         btnDiagDonorBrowse = MakeButton(L10n.T("浏览…"), 82, (s, e) =>
         {
-            using var dlg = new OpenFileDialog { Filter = L10n.T("donor 文件 (*.nup;*.*)|*.nup;*.*"), Title = L10n.T("选择完好 donor（.nup 或单个文件）") };
+            using var dlg = new OpenFileDialog { Filter = L10n.T("来源文件 (*.nup;*.*)|*.nup;*.*"), Title = L10n.T("选择完好来源文件（.nup 或单个文件）") };
             if (dlg.ShowDialog(this) == DialogResult.OK) txtDiagDonor.Text = dlg.FileName;
         });
-        btnDiagReplaceRun = MakeButton(L10n.T("执行定点替换"), 130, (s, e) =>
+        btnDiagReplaceRun = MakeButton(L10n.T("执行文件替换"), 130, (s, e) =>
             RunSurgicalRepair(SurgicalKind.ReplaceFile, cmbDiagTarget.Text, txtDiagDonor.Text.Trim(), "_pakfix.nup", false, lastSurgicalPlan));
-        rowDonor.Controls.Add(MakeLabel(L10n.T("donor 文件:"), false), 0, 0);
+        rowDonor.Controls.Add(MakeLabel(L10n.T("来源文件:"), false), 0, 0);
         rowDonor.Controls.Add(txtDiagDonor, 1, 0);
         rowDonor.Controls.Add(btnDiagDonorBrowse, 2, 0);
         rowDonor.Controls.Add(btnDiagReplaceRun, 3, 0);
         AddStack(stack, rowDonor, RowH + 8);
+        // 输入替换目标 / 来源文件后立即刷新预览按钮状态，不必等待其他操作触发 UpdateModeUi
+        cmbDiagTarget.TextChanged += (s, e) => UpdateModeUi();
+        cmbDiagTarget.SelectedIndexChanged += (s, e) => UpdateModeUi();
+        txtDiagDonor.TextChanged += (s, e) => UpdateModeUi();
 
         // 诊断报告区占满剩余高度（黑底只读；FAIL 红 / WARN 橘黄，参考重组报告风格）
         var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
@@ -1808,7 +1812,7 @@ public partial class Form1 : Form
                         (report.CanFixS2eUnder ? L10n.T("（可修复 S2E under 命名空间）") : "") +
                         (tocPlan != null && tocPlan.CanRelocate ? L10n.T("（可 TOC 前置修复）") : "") +
                         (report.NeedNacpFix ? L10n.T("（可完全补齐 NACP）") : "") +
-                        (report.BadFileIndices.Count > 0 ? L10n.T("（{0} 个文件摘要异常，可定点替换）", (report.BadFileIndices.Count)) : "");
+                        (report.BadFileIndices.Count > 0 ? L10n.T("（{0} 个文件摘要异常，可用文件替换修复）", (report.BadFileIndices.Count)) : "");
                     SetDiagProgress(100);
                     UpdateModeUi();
                 }));
@@ -1980,7 +1984,7 @@ public partial class Form1 : Form
                     }
                     if (previewOnly)
                     {
-                        diagStatus.Text = L10n.T("定点替换计划已生成：核对无误后点「执行定点替换」");
+                        diagStatus.Text = L10n.T("文件替换计划已生成：核对无误后点「执行文件替换」");
                         return;
                     }
                     string msg = L10n.T("将输出新文件：\n{0}\n\n原件保持不变；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？", (dst));
@@ -1999,7 +2003,7 @@ public partial class Form1 : Form
         }
         if (previewOnly)
         {
-            diagStatus.Text = L10n.T("定点替换计划已生成：核对无误后点「执行定点替换」");
+            diagStatus.Text = L10n.T("文件替换计划已生成：核对无误后点「执行文件替换」");
             return;
         }
         string confirm = L10n.T("将输出新文件：\n{0}\n\n原件保持不变；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？", (dst));

@@ -517,6 +517,31 @@ class Program
                         throw new Exception("游戏诊断与修复顶层页初始按钮状态不正确（未诊断时修复按钮应禁用）");
                     if (!((System.Windows.Forms.TextBoxBase)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
+                    // 文件替换：按钮文案与输入即时刷新
+                    if (((Control)F("btnDiagReplacePreview")).Text != "预览文件替换计划" ||
+                        ((Control)F("btnDiagReplaceRun")).Text != "执行文件替换")
+                        throw new Exception("文件替换按钮文案应为「预览文件替换计划」「执行文件替换」");
+                    {
+                        string dummyNup = Path.Combine(Path.GetTempPath(), "nupeditor_ui_replace_dummy.nup");
+                        File.WriteAllBytes(dummyNup, new byte[16]);
+                        try
+                        {
+                            ((TextBox)F("txtDiagNup")).Text = dummyNup;
+                            typeof(Form1).GetField("lastDiagReport", flags).SetValue(f,
+                                new DiagReport { Path = dummyNup });
+                            var cmbRep = (ComboBox)F("cmbDiagTarget");
+                            var src = (TextBox)F("txtDiagDonor");
+                            var preview = (Button)F("btnDiagReplacePreview");
+                            var run = (Button)F("btnDiagReplaceRun");
+                            cmbRep.Text = "#0"; src.Text = "source.bin";
+                            if (!preview.Enabled || run.Enabled)
+                                throw new Exception("填好替换目标与来源文件后「预览文件替换计划」应立即启用，执行按钮需等计划生成");
+                            src.Text = "";
+                            if (preview.Enabled)
+                                throw new Exception("清空来源文件后「预览文件替换计划」应立即禁用");
+                        }
+                        finally { File.Delete(dummyNup); }
+                    }
                     foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport", "txtOrderReport" })
                     {
                         var lb = (System.Windows.Forms.TextBoxBase)F(logName);
@@ -2533,14 +2558,14 @@ class Program
                             throw new Exception("篡改后应检出恰好 1 条坏文件:\n" + string.Join("\n", badRep.Lines));
                         string out1 = Path.Combine(root, "fixed.nup");
                         var plan = NupSurgicalFix.PlanReplaceFile(built.Nup, "#" + payloadIdx, donor, out1);
-                        if (!plan.CanExecute) throw new Exception("定点替换计划不可执行: " + plan.Reason);
+                        if (!plan.CanExecute) throw new Exception("文件替换计划不可执行: " + plan.Reason);
                         var res = NupSurgicalFix.Execute(plan);
                         if (res.OutputPath != out1 || File.Exists(out1 + ".partial"))
-                            throw new Exception("定点替换提交/临时文件清理失败");
+                            throw new Exception("文件替换提交/临时文件清理失败");
                         CleanDiag(out1);
                         var after = NupCore.Inspect(out1);
                         if (!after.Uuid.SequenceEqual(before.Uuid))
-                            throw new Exception("定点替换不应改变 UUID");
+                            throw new Exception("文件替换不应改变 UUID");
                         using (var a0 = NupArchive.Open(built.Nup)) using (var a1 = NupArchive.Open(out1))
                         {
                             if (a0.Files.Count != a1.Files.Count) throw new Exception("文件记录数量变化");
@@ -2574,7 +2599,7 @@ class Program
                         CleanDiag(out2);
                         if (new FileInfo(out2).Length <= new FileInfo(built.Nup).Length)
                             throw new Exception("追加分支应增大文件大小");
-                        Console.WriteLine("PASS: 定点替换（坏文件检出 → 原地/追加替换 → 全量 SHA 0 FAIL/0 WARN、TOC/UUID 不变、原件只读、非替换区 0 DIFF）");
+                        Console.WriteLine("PASS: 文件替换（坏文件检出 → 原地/追加替换 → 全量 SHA 0 FAIL/0 WARN、TOC/UUID 不变、原件只读、非替换区 0 DIFF）");
                     }
                     else if (mode == "test-version-zero")
                     {
@@ -2639,7 +2664,7 @@ class Program
                         if (rep.Items.Any(x => x.Section == "S2E merged_romfs"))
                             throw new Exception("S1 命名空间包不应触发 merged_romfs 检查");
                         if (rep.FileNames.Count != rep.FileCount || rep.FileNames.Count < 3)
-                            throw new Exception("诊断报告应填充文件名列表供定点替换下拉使用");
+                            throw new Exception("诊断报告应填充文件名列表供文件替换下拉使用");
                         // SF6 v1.0.17 同类：pkg.version=0 但有合法显示版本 + 合法 NSO0 三段自洽，不得误报 FAIL
                         var sf6like = Build(0, 1, 0xF8FD, "1.0.17", 1);
                         var repSf6 = NupDiagnostics.Run(sf6like.Nup);
