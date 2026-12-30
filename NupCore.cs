@@ -62,10 +62,10 @@ namespace NupEditor
         // 16 language slots, index matches the bit position in supported_languages.
         public static readonly string[] LangNames =
         {
-            "en-US 美式英语", "en-GB 英式英语", "ja 日语", "fr 法语",
-            "de 德语", "es-419 拉美西语", "es 西语", "it 意大利语",
-            "nl 荷兰语", "fr-CA 加拿大法语", "pt 葡萄牙语", "ru 俄语",
-            "ko 韩语", "zh-TW 繁体中文", "zh-CN 简体中文", "pt-BR 巴西葡语",
+            L10n.T("en-US 美式英语"), L10n.T("en-GB 英式英语"), L10n.T("ja 日语"), L10n.T("fr 法语"),
+            L10n.T("de 德语"), L10n.T("es-419 拉美西语"), L10n.T("es 西语"), L10n.T("it 意大利语"),
+            L10n.T("nl 荷兰语"), L10n.T("fr-CA 加拿大法语"), L10n.T("pt 葡萄牙语"), L10n.T("ru 俄语"),
+            L10n.T("ko 韩语"), L10n.T("zh-TW 繁体中文"), L10n.T("zh-CN 简体中文"), L10n.T("pt-BR 巴西葡语"),
         };
 
         // HOME 展示名优先顺序：简中/繁中/英语优先，其次其余有内容的语言槽
@@ -77,30 +77,30 @@ namespace NupEditor
         // Complete NACP field table (offsets verified in references/nacp.md).
         public static readonly NacpFieldDef[] NacpFields =
         {
-            new NacpFieldDef { Key="isbn", Offset=0x3000, Size=0x25, Kind=FieldKind.Str, Label="ISBN", Note="多数真机包全 0" },
-            new NacpFieldDef { Key="startup_user_account", Offset=0x3025, Size=1, Kind=FieldKind.U8, Label="启动时选用户", Note="0=None 1=Required（真机恒 1）" },
-            new NacpFieldDef { Key="supported_languages", Offset=0x302C, Size=4, Kind=FieldKind.U32, Label="支持语言掩码", Note="16 位；建议用「语言」页勾选" },
-            new NacpFieldDef { Key="video_capture", Offset=0x3035, Size=1, Kind=FieldKind.U8, Label="录像权限", Note="0=禁止 1=30s 2=60s" },
-            new NacpFieldDef { Key="data_loss_confirmation", Offset=0x3036, Size=1, Kind=FieldKind.U8, Label="数据丢失确认", Note="真机恒 1" },
-            new NacpFieldDef { Key="presence_group_id", Offset=0x3038, Size=8, Kind=FieldKind.U64, Label="Presence Group ID", Note="通常 = 自身 title id" },
-            new NacpFieldDef { Key="age_ratings", Offset=0x3040, Size=0x20, Kind=FieldKind.Blob, Label="年龄分级(32B)", Note="32 个独立 u8（每地区 1 字节），FF=未分级；勿改，0x3060 起是 display_version" },
-            new NacpFieldDef { Key="display_version", Offset=0x3060, Size=0x10, Kind=FieldKind.Str, Label="显示版本号", Note="HOME 显示的版本字符串" },
-            new NacpFieldDef { Key="addon_content_base_id", Offset=0x3070, Size=8, Kind=FieldKind.U64, Label="DLC 基准 ID", Note="无 DLC 填 0" },
-            new NacpFieldDef { Key="save_data_owner_id", Offset=0x3078, Size=8, Kind=FieldKind.U64, Label="存档所有者 ID", Note="通常 = 自身 title id" },
-            new NacpFieldDef { Key="save_user", Offset=0x3080, Size=8, Kind=FieldKind.U64, Label="单用户存档上限", Note="字节数" },
-            new NacpFieldDef { Key="save_journal", Offset=0x3088, Size=8, Kind=FieldKind.U64, Label="单用户存档日志", Note="字节数" },
-            new NacpFieldDef { Key="device_save", Offset=0x3090, Size=8, Kind=FieldKind.U64, Label="设备存档上限", Note="字节数" },
-            new NacpFieldDef { Key="device_journal", Offset=0x3098, Size=8, Kind=FieldKind.U64, Label="设备存档日志", Note="字节数" },
-            new NacpFieldDef { Key="bcat", Offset=0x30A0, Size=8, Kind=FieldKind.U64, Label="BCAT 缓存", Note="字节数" },
-            new NacpFieldDef { Key="save_user_max", Offset=0x3148, Size=8, Kind=FieldKind.U64, Label="单用户存档上限(max)", Note="字节数" },
-            new NacpFieldDef { Key="save_journal_max", Offset=0x3150, Size=8, Kind=FieldKind.U64, Label="单用户存档日志(max)", Note="字节数" },
-            new NacpFieldDef { Key="device_save_max", Offset=0x3158, Size=8, Kind=FieldKind.U64, Label="设备存档上限(max)", Note="字节数" },
-            new NacpFieldDef { Key="device_journal_max", Offset=0x3160, Size=8, Kind=FieldKind.U64, Label="设备存档日志(max)", Note="字节数" },
-            new NacpFieldDef { Key="temporary_storage", Offset=0x3168, Size=8, Kind=FieldKind.U64, Label="临时存储", Note="字节数" },
-            new NacpFieldDef { Key="cache_storage", Offset=0x3170, Size=8, Kind=FieldKind.U64, Label="缓存存储", Note="字节数" },
-            new NacpFieldDef { Key="cache_journal", Offset=0x3178, Size=8, Kind=FieldKind.U64, Label="缓存日志", Note="字节数" },
-            new NacpFieldDef { Key="cache_max", Offset=0x3180, Size=8, Kind=FieldKind.U64, Label="缓存数据+日志(max)", Note="字节数" },
-            new NacpFieldDef { Key="cache_index_max", Offset=0x3188, Size=2, Kind=FieldKind.U16, Label="缓存索引上限", Note="真机常见 16" },
+            new NacpFieldDef { Key="isbn", Offset=0x3000, Size=0x25, Kind=FieldKind.Str, Label="ISBN", Note=L10n.T("多数真机包全 0") },
+            new NacpFieldDef { Key="startup_user_account", Offset=0x3025, Size=1, Kind=FieldKind.U8, Label=L10n.T("启动时选用户"), Note=L10n.T("0=None 1=Required（真机恒 1）") },
+            new NacpFieldDef { Key="supported_languages", Offset=0x302C, Size=4, Kind=FieldKind.U32, Label=L10n.T("支持语言掩码"), Note=L10n.T("16 位；建议用「语言」页勾选") },
+            new NacpFieldDef { Key="video_capture", Offset=0x3035, Size=1, Kind=FieldKind.U8, Label=L10n.T("录像权限"), Note=L10n.T("0=禁止 1=30s 2=60s") },
+            new NacpFieldDef { Key="data_loss_confirmation", Offset=0x3036, Size=1, Kind=FieldKind.U8, Label=L10n.T("数据丢失确认"), Note=L10n.T("真机恒 1") },
+            new NacpFieldDef { Key="presence_group_id", Offset=0x3038, Size=8, Kind=FieldKind.U64, Label="Presence Group ID", Note=L10n.T("通常 = 自身 title id") },
+            new NacpFieldDef { Key="age_ratings", Offset=0x3040, Size=0x20, Kind=FieldKind.Blob, Label=L10n.T("年龄分级(32B)"), Note=L10n.T("32 个独立 u8（每地区 1 字节），FF=未分级；勿改，0x3060 起是 display_version") },
+            new NacpFieldDef { Key="display_version", Offset=0x3060, Size=0x10, Kind=FieldKind.Str, Label=L10n.T("显示版本号"), Note=L10n.T("HOME 显示的版本字符串") },
+            new NacpFieldDef { Key="addon_content_base_id", Offset=0x3070, Size=8, Kind=FieldKind.U64, Label=L10n.T("DLC 基准 ID"), Note=L10n.T("无 DLC 填 0") },
+            new NacpFieldDef { Key="save_data_owner_id", Offset=0x3078, Size=8, Kind=FieldKind.U64, Label=L10n.T("存档所有者 ID"), Note=L10n.T("通常 = 自身 title id") },
+            new NacpFieldDef { Key="save_user", Offset=0x3080, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档上限"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="save_journal", Offset=0x3088, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档日志"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="device_save", Offset=0x3090, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档上限"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="device_journal", Offset=0x3098, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档日志"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="bcat", Offset=0x30A0, Size=8, Kind=FieldKind.U64, Label=L10n.T("BCAT 缓存"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="save_user_max", Offset=0x3148, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档上限(max)"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="save_journal_max", Offset=0x3150, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档日志(max)"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="device_save_max", Offset=0x3158, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档上限(max)"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="device_journal_max", Offset=0x3160, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档日志(max)"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="temporary_storage", Offset=0x3168, Size=8, Kind=FieldKind.U64, Label=L10n.T("临时存储"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="cache_storage", Offset=0x3170, Size=8, Kind=FieldKind.U64, Label=L10n.T("缓存存储"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="cache_journal", Offset=0x3178, Size=8, Kind=FieldKind.U64, Label=L10n.T("缓存日志"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="cache_max", Offset=0x3180, Size=8, Kind=FieldKind.U64, Label=L10n.T("缓存数据+日志(max)"), Note=L10n.T("字节数") },
+            new NacpFieldDef { Key="cache_index_max", Offset=0x3188, Size=2, Kind=FieldKind.U16, Label=L10n.T("缓存索引上限"), Note=L10n.T("真机常见 16") },
         };
 
         public static string GetFieldString(byte[] nacp, NacpFieldDef f)
@@ -120,7 +120,7 @@ namespace NupEditor
 
         public static void SetFieldString(byte[] nacp, NacpFieldDef f, string val)
         {
-            if (nacp == null || nacp.Length < f.Offset + f.Size) throw new InvalidDataException("NACP 缓冲区太短");
+            if (nacp == null || nacp.Length < f.Offset + f.Size) throw new InvalidDataException(L10n.T("NACP 缓冲区太短"));
             string v = (val ?? "").Trim();
             switch (f.Kind)
             {
@@ -134,13 +134,13 @@ namespace NupEditor
                     PutU64(nacp, f.Offset, ParseNum(v, ulong.MaxValue)); break;
                 case FieldKind.Str:
                     byte[] sb = Encoding.UTF8.GetBytes(v);
-                    if (sb.Length >= f.Size) throw new InvalidDataException($"{f.Label} 过长（上限 {f.Size - 1} 字节）");
+                    if (sb.Length >= f.Size) throw new InvalidDataException(L10n.T("{0} 过长（上限 {1} 字节）", (f.Label), (f.Size - 1)));
                     Array.Clear(nacp, f.Offset, f.Size);
                     sb.CopyTo(nacp, f.Offset);
                     break;
                 case FieldKind.Blob:
                     string hex = v.Replace(" ", "").Replace("-", "");
-                    if (hex.Length != f.Size * 2) throw new InvalidDataException($"{f.Label} 需要 {f.Size * 2} 位十六进制");
+                    if (hex.Length != f.Size * 2) throw new InvalidDataException(L10n.T("{0} 需要 {1} 位十六进制", (f.Label), (f.Size * 2)));
                     byte[] raw = new byte[f.Size];
                     for (int i = 0; i < f.Size; i++) raw[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
                     raw.CopyTo(nacp, f.Offset);
@@ -155,7 +155,7 @@ namespace NupEditor
             ulong n = v.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
                 ? Convert.ToUInt64(v.Substring(2), 16)
                 : Convert.ToUInt64(v, 10);
-            if (n > max) throw new InvalidDataException($"数值超出范围: {s}");
+            if (n > max) throw new InvalidDataException(L10n.T("数值超出范围: {0}", (s)));
             return n;
         }
 
@@ -181,7 +181,7 @@ namespace NupEditor
             var sb = new byte[0x80];
             fs.ReadExactly(sb, 0, sb.Length);
             if (!(sb[0] == 'N' && sb[1] == 'U' && sb[2] == 'P' && sb[3] == 1))
-                throw new InvalidDataException("不是 NUP v1 文件（缺少 NUP\\x01 头）");
+                throw new InvalidDataException(L10n.T("不是 NUP v1 文件（缺少 NUP\\x01 头）"));
             info.Sb = sb;
             info.TocOffset = U64(sb, 0x08);
             info.TocSize = U64(sb, 0x10);
@@ -233,7 +233,7 @@ namespace NupEditor
                 ushort reserved = BitConverter.ToUInt16(mb, o + 2);
                 uint sz = BitConverter.ToUInt32(mb, o + 4);
                 if (o + 8 + sz > mb.Length)
-                    throw new InvalidDataException($"损坏的 TLV @ {o}");
+                    throw new InvalidDataException(L10n.T("损坏的 TLV @ {0}", (o)));
                 if (t == 0 && sz == 0) break; // 原地覆写时的全 0 尾部填充，不是有效 TLV
                 result.Add(new Tlv(t, mb.Skip(o + 8).Take((int)sz).ToArray()));
                 o += 8 + (int)sz;
@@ -285,21 +285,26 @@ namespace NupEditor
         public static List<string> DescribeNacpLines(byte[] nacp)
         {
             var lines = new List<string>();
-            if (nacp == null || nacp.Length < 0x3070) { lines.Add("(无 NACP)"); return lines; }
-            lines.Add($"显示版本: {CStr(nacp, 0x3060, 0x10)}");
+            if (nacp == null || nacp.Length < 0x3070) { lines.Add(L10n.T("(无 NACP)")); return lines; }
+            lines.Add(L10n.T("显示版本: {0}", (CStr(nacp, 0x3060, 0x10))));
             var titles = ReadNacpTitles(nacp);
-            lines.Add($"标题格式: {(nacp[NacpTitlesFormat] == 1 ? (IsPackedNacp(nacp) ? "packed(zlib)" : "packed 损坏") : "plain")}");
-            lines.Add($"发行商[0]: {titles[0, 1]}");
+            lines.Add(L10n.T("标题格式: ") + GetNacpTitleState(nacp) switch
+            {
+                NacpTitleState.Packed => "packed(zlib)",
+                NacpTitleState.Plain => nacp[NacpTitlesFormat] == 1 ? "plain(0x3215=1)" : "plain",
+                _ => L10n.T("packed 损坏"),
+            });
+            lines.Add(L10n.T("发行商[0]: {0}", (titles[0, 1])));
             if (nacp.Length >= 0x3080)
             {
-                lines.Add($"启动选用户={nacp[0x3025]} 录像={nacp[0x3035]} 数据确认={nacp[0x3036]} 语言掩码=0x{U32(nacp, 0x302C):X4}");
+                lines.Add(L10n.T("启动选用户={0} 录像={1} 数据确认={2} 语言掩码=0x{3}", (nacp[0x3025]), (nacp[0x3035]), (nacp[0x3036]), L10n.Fmt((U32(nacp, 0x302C)), "X4")));
                 lines.Add($"presence=0x{U64(nacp, 0x3038):X16} addon_base=0x{U64(nacp, 0x3070):X16} save_owner=0x{U64(nacp, 0x3078):X16}");
             }
             int shown = 0;
             for (int i = 0; i < NacpPlainTitles && shown < 4; i++)
             {
                 string name = titles[i, 0];
-                if (!string.IsNullOrEmpty(name)) { lines.Add($"名字[{i}]: {name}"); shown++; }
+                if (!string.IsNullOrEmpty(name)) { lines.Add(L10n.T("名字[{0}]: {1}", (i), (name))); shown++; }
             }
             return lines;
         }
@@ -354,9 +359,9 @@ namespace NupEditor
             var titles = ReadNacpTitles(donor);
             int slots = packed ? NacpPackedTitles : NacpPlainTitles;
             if (name != null && Encoding.UTF8.GetByteCount(name) >= 0x200)
-                throw new InvalidDataException("游戏名过长（上限 511 字节 UTF-8）");
+                throw new InvalidDataException(L10n.T("游戏名过长（上限 511 字节 UTF-8）"));
             if (publisher != null && Encoding.UTF8.GetByteCount(publisher) >= 0x100)
-                throw new InvalidDataException("发行商过长（上限 255 字节 UTF-8）");
+                throw new InvalidDataException(L10n.T("发行商过长（上限 255 字节 UTF-8）"));
             for (int i = 0; i < slots; i++)
             {
                 if (name != null) titles[i, 0] = name;
@@ -380,12 +385,12 @@ namespace NupEditor
             if (!string.IsNullOrEmpty(displayVersion))
             {
                 byte[] dv = Encoding.UTF8.GetBytes(displayVersion);
-                if (dv.Length >= 0x10) throw new InvalidDataException("版本号过长（<16 字节）");
+                if (dv.Length >= 0x10) throw new InvalidDataException(L10n.T("版本号过长（<16 字节）"));
                 Array.Clear(b, 0x3060, 0x10);
                 dv.CopyTo(b, 0x3060);
             }
             if (!WriteNacpTitles(b, titles, packed))
-                throw new InvalidDataException("NACP 标题表写入失败（名称或发行商过长）");
+                throw new InvalidDataException(L10n.T("NACP 标题表写入失败（名称或发行商过长）"));
             return b;
         }
 
@@ -409,40 +414,40 @@ namespace NupEditor
                     try { n = ParseNum(v, max); }
                     catch (Exception)
                     {
-                        return $"{f.Label}：数值格式无效或超出范围（请输入 0~{max} 的十进制，或 0x 前缀十六进制）";
+                        return L10n.T("{0}：数值格式无效或超出范围（请输入 0~{1} 的十进制，或 0x 前缀十六进制）", (f.Label), (max));
                     }
                     switch (f.Key)
                     {
                         case "startup_user_account":
-                            if (n > 1) return "启动时选用户只能为 0(None) 或 1(Required)，真机恒为 1";
+                            if (n > 1) return L10n.T("启动时选用户只能为 0(None) 或 1(Required)，真机恒为 1");
                             break;
                         case "video_capture":
-                            if (n > 2) return "录像权限只能为 0(禁止) / 1(30s) / 2(60s)";
+                            if (n > 2) return L10n.T("录像权限只能为 0(禁止) / 1(30s) / 2(60s)");
                             break;
                         case "data_loss_confirmation":
-                            if (n > 1) return "数据丢失确认只能为 0 或 1，真机恒为 1";
+                            if (n > 1) return L10n.T("数据丢失确认只能为 0 或 1，真机恒为 1");
                             break;
                         case "supported_languages":
-                            if (n > 0xFFFF) return "支持语言掩码只能 16 位（0x0000~0xFFFF），建议用「语言」页勾选";
+                            if (n > 0xFFFF) return L10n.T("支持语言掩码只能 16 位（0x0000~0xFFFF），建议用「语言」页勾选");
                             break;
                     }
                     return null;
                 }
                 case FieldKind.Str:
                 {
-                    if (v.Contains('\0')) return $"{f.Label}：不能包含 NUL 字符";
+                    if (v.Contains('\0')) return L10n.T("{0}：不能包含 NUL 字符", (f.Label));
                     int len = Encoding.UTF8.GetByteCount(v);
-                    if (len >= f.Size) return $"{f.Label}：过长（{len} 字节，上限 {f.Size - 1} 字节）";
+                    if (len >= f.Size) return L10n.T("{0}：过长（{1} 字节，上限 {2} 字节）", (f.Label), (len), (f.Size - 1));
                     return null;
                 }
                 case FieldKind.Blob:
                 {
                     string hex = v.Replace(" ", "").Replace("-", "");
                     if (hex.Length != f.Size * 2)
-                        return $"{f.Label}：需要 {f.Size * 2} 位十六进制（当前 {hex.Length} 位）";
+                        return L10n.T("{0}：需要 {1} 位十六进制（当前 {2} 位）", (f.Label), (f.Size * 2), (hex.Length));
                     for (int i = 0; i < hex.Length; i++)
                         if (!Uri.IsHexDigit(hex[i]))
-                            return $"{f.Label}：包含非法十六进制字符 '{hex[i]}'";
+                            return L10n.T("{0}：包含非法十六进制字符 '{1}'", (f.Label), (hex[i]));
                     return null;
                 }
             }
@@ -452,29 +457,29 @@ namespace NupEditor
         private static void CheckTextField(string what, string s, int maxBytes, List<string> errs)
         {
             if (string.IsNullOrEmpty(s)) return;
-            if (s.Contains('\0')) { errs.Add($"{what}：不能包含 NUL 字符"); return; }
+            if (s.Contains('\0')) { errs.Add(L10n.T("{0}：不能包含 NUL 字符", (what))); return; }
             int len = Encoding.UTF8.GetByteCount(s);
-            if (len >= maxBytes) errs.Add($"{what}：过长（{len} 字节，上限 {maxBytes - 1} 字节）");
+            if (len >= maxBytes) errs.Add(L10n.T("{0}：过长（{1} 字节，上限 {2} 字节）", (what), (len), (maxBytes - 1)));
         }
 
         // 应用前统一校验所有新值，返回全部错误（空列表 = 通过）
         public static List<string> ValidateOptions(WriteOptions opt)
         {
             var errs = new List<string>();
-            CheckTextField("游戏名", opt.NewName, 0x200, errs);
-            CheckTextField("发行商", opt.NewPublisher, 0x100, errs);
-            CheckTextField("显示版本号", opt.DisplayVersion, 0x10, errs);
+            CheckTextField(L10n.T("游戏名"), opt.NewName, 0x200, errs);
+            CheckTextField(L10n.T("发行商"), opt.NewPublisher, 0x100, errs);
+            CheckTextField(L10n.T("显示版本号"), opt.DisplayVersion, 0x10, errs);
             if (opt.LangNames != null)
                 for (int i = 0; i < opt.LangNames.Length; i++)
-                    if (opt.LangNames[i] != null) CheckTextField($"语言[{i}]名字", opt.LangNames[i], 0x200, errs);
+                    if (opt.LangNames[i] != null) CheckTextField(L10n.T("语言[{0}]名字", (i)), opt.LangNames[i], 0x200, errs);
             if (opt.LangPublishers != null)
                 for (int i = 0; i < opt.LangPublishers.Length; i++)
-                    if (opt.LangPublishers[i] != null) CheckTextField($"语言[{i}]发行商", opt.LangPublishers[i], 0x100, errs);
+                    if (opt.LangPublishers[i] != null) CheckTextField(L10n.T("语言[{0}]发行商", (i)), opt.LangPublishers[i], 0x100, errs);
             if (opt.NacpOverrides != null)
                 foreach (var kv in opt.NacpOverrides)
                 {
                     var def = NacpFields.FirstOrDefault(x => x.Key == kv.Key);
-                    if (def == null) { errs.Add($"未知 NACP 字段：{kv.Key}"); continue; }
+                    if (def == null) { errs.Add(L10n.T("未知 NACP 字段：{0}", (kv.Key))); continue; }
                     string err = ValidateFieldValue(def, kv.Value);
                     if (err != null) errs.Add(err);
                 }
@@ -493,11 +498,11 @@ namespace NupEditor
                     if (string.IsNullOrWhiteSpace(finalName) || finalName.Contains('\0'))
                         missing.Add(tag);
                     else if (Encoding.UTF8.GetByteCount(finalName) >= 0x200)
-                        missing.Add(tag + "(名字过长)");
+                        missing.Add(tag + L10n.T("(名字过长)"));
                 }
                 if (missing.Count > 0)
-                    errs.Add($"已勾选「支持」但缺少有效游戏名的语言：{string.Join("、", missing)}。" +
-                             "请填「新名字」（或在基础信息填统一游戏名），或取消这些语言的「支持」勾选；发行商可留空");
+                    errs.Add(L10n.T("已勾选「支持」但缺少有效游戏名的语言：{0}。", (string.Join(L10n.T("、"), missing))) +
+                             L10n.T("请填「新名字」（或在基础信息填统一游戏名），或取消这些语言的「支持」勾选；发行商可留空"));
             }
             return errs;
         }
@@ -540,7 +545,7 @@ namespace NupEditor
                 {
                     if (opt.LangNames[i] == null) continue;
                     if (Encoding.UTF8.GetByteCount(opt.LangNames[i]) >= 0x200)
-                        throw new InvalidDataException($"语言 {i} 名字过长（上限 511 字节）");
+                        throw new InvalidDataException(L10n.T("语言 {0} 名字过长（上限 511 字节）", (i)));
                     titles[i, 0] = opt.LangNames[i];
                 }
             }
@@ -550,7 +555,7 @@ namespace NupEditor
             if (opt?.NewPublisher != null || opt?.NewName != null || opt?.LangNames != null)
             {
                 if (opt?.NewPublisher != null && Encoding.UTF8.GetByteCount(opt.NewPublisher) >= 0x100)
-                    throw new InvalidDataException("发行商过长（上限 255 字节 UTF-8）");
+                    throw new InvalidDataException(L10n.T("发行商过长（上限 255 字节 UTF-8）"));
                 for (int i = 0; i < slots; i++)
                 {
                     if (string.IsNullOrEmpty(titles[i, 0])) { titles[i, 1] = ""; continue; }
@@ -565,7 +570,7 @@ namespace NupEditor
                 {
                     if (opt.LangPublishers[i] == null) continue;
                     if (Encoding.UTF8.GetByteCount(opt.LangPublishers[i]) >= 0x100)
-                        throw new InvalidDataException($"语言 {i} 发行商过长（上限 255 字节）");
+                        throw new InvalidDataException(L10n.T("语言 {0} 发行商过长（上限 255 字节）", (i)));
                     titles[i, 1] = opt.LangPublishers[i];
                 }
             }
@@ -577,13 +582,13 @@ namespace NupEditor
                 {
                     if (string.IsNullOrEmpty(kv.Value)) continue;
                     var def = NacpFields.FirstOrDefault(f => f.Key == kv.Key);
-                    if (def == null) throw new InvalidDataException($"未知 NACP 字段: {kv.Key}");
+                    if (def == null) throw new InvalidDataException(L10n.T("未知 NACP 字段: {0}", (kv.Key)));
                     SetFieldString(nacp, def, kv.Value);
                 }
             }
 
             if (!WriteNacpTitles(nacp, titles, packed))
-                throw new InvalidDataException("NACP 标题表写入失败（名称或发行商过长）");
+                throw new InvalidDataException(L10n.T("NACP 标题表写入失败（名称或发行商过长）"));
 
             SetTlv(tlvs, 0x0002, nacp);
             SetTlv(tlvs, 0x0004, Encoding.UTF8.GetBytes(version));
@@ -635,7 +640,7 @@ namespace NupEditor
         }
 
         // 写入元数据：dstPath != srcPath 时输出新文件（原件只读）；dstPath == srcPath 时原地修改原文件。
-        // 原地修改仅重写 meta / TOC / superblock，游戏 payload 一字不动；superblock 最后写入作为提交点。
+        // 原地修改仅重写 meta / TOC / superblock，游戏 payload 不修改；superblock 最后写入作为提交点。
         // pkgIndex < 0 / opt.TargetPkgIndex == null => 自动选择 SeedSwap 语义下的 newest（无 update 则 base）。
         public static WriteResult WriteFile(string srcPath, string dstPath, int pkgIndex, WriteOptions opt,
             IProgress<string> progress, IProgress<WriteProgress> progressPct = null,
@@ -647,15 +652,15 @@ namespace NupEditor
 
             var errs = ValidateOptions(opt);
             if (errs.Count > 0)
-                throw new InvalidDataException("新值校验失败：\n - " + string.Join("\n - ", errs));
+                throw new InvalidDataException(L10n.T("新值校验失败：\n - ") + string.Join("\n - ", errs));
 
-            Report(2, "读取 superblock / TOC…");
+            Report(2, L10n.T("读取 superblock / TOC…"));
             var info = Inspect(srcPath);
-            if (!info.SizeOk) throw new InvalidDataException("sb.file_size 与真实文件大小不符，请先修复原包");
-            if (!info.TocShaOk) throw new InvalidDataException("TOC SHA256 校验失败，请先修复原包");
+            if (!info.SizeOk) throw new InvalidDataException(L10n.T("sb.file_size 与真实文件大小不符，请先修复原包"));
+            if (!info.TocShaOk) throw new InvalidDataException(L10n.T("TOC SHA256 校验失败，请先修复原包"));
 
-            progress?.Report("分析 NUP 结构（全部 pkg / 角色 / meta TLV）…");
-            Report(8, "分析全部 pkg 结构与角色…");
+            progress?.Report(L10n.T("分析 NUP 结构（全部 pkg / 角色 / meta TLV）…"));
+            Report(8, L10n.T("分析全部 pkg 结构与角色…"));
             var st = Analyze(info, srcPath);
             int target = opt?.TargetPkgIndex ?? pkgIndex;
             if (target < 0) target = st.PrimaryIndex;
@@ -675,7 +680,7 @@ namespace NupEditor
             if (zeroNpdm >= 0 && !tlvs.Any(t => t.Type == 0x0001))
             {
                 tlvs[zeroNpdm] = new Tlv(0x0001, tlvs[zeroNpdm].Payload);
-                progress?.Report("检测到 NPDM 位于 TLV 0000（非标准 0-based 布局），输出时规范化为 TLV 0001…");
+                progress?.Report(L10n.T("检测到 NPDM 位于 TLV 0000（非标准 0-based 布局），输出时规范化为 TLV 0001…"));
             }
             byte[] donorNacp = resolved.Nacp;
             string donorInfo = resolved.NacpSource;
@@ -685,7 +690,7 @@ namespace NupEditor
             if (!IsValidDisplayVersion(version)) version = donorNacp != null ? CStr(donorNacp, 0x3060, 0x10).Trim() : "";
             if (!IsValidDisplayVersion(version)) version = "1.0.0";
 
-            progress?.Report($"写入目标 pkg{target}（{tp.Role}），donor NACP={donorInfo}…");
+            progress?.Report(L10n.T("写入目标 pkg{0}（{1}），donor NACP={2}…", (target), (tp.Role), (donorInfo)));
             ulong pid = opt?.PkgTitleId ?? p.TitleId;
             byte[] nacp = ApplyMetaOptions(tlvs, opt, donorNacp, version, pid);
 
@@ -693,11 +698,11 @@ namespace NupEditor
             bool inplace = meta.Length <= p.MetaSize;
             ulong newOff = inplace ? p.MetaOffset : ((ulong)info.Size + 15) / 16 * 16;
             ulong newFileSize = inplace ? (ulong)info.Size : newOff + (ulong)meta.Length;
-            Report(15, inPlaceWrite ? "元数据构造完成，准备原地写入…" : "元数据构造完成，准备复制原文件…");
+            Report(15, inPlaceWrite ? L10n.T("元数据构造完成，准备原地写入…") : L10n.T("元数据构造完成，准备复制原文件…"));
 
             if (!inPlaceWrite)
             {
-                progress?.Report($"复制原文件到新文件（{info.Size / (1024.0 * 1024 * 1024):F1} GB）…");
+                progress?.Report(L10n.T("复制原文件到新文件（{0} GB）…", L10n.Fmt((info.Size / (1024.0 * 1024 * 1024)), "F1")));
                 // Copy original file to destination using a large buffer (source untouched),
                 // reporting real byte-level progress (15% -> 88%).
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(dstPath)));
@@ -719,7 +724,7 @@ namespace NupEditor
                         if (cur != lastPct)
                         {
                             lastPct = cur;
-                            Report(cur, $"复制原文件 {copied / (1024.0 * 1024 * 1024):F1} / {total / (1024.0 * 1024 * 1024):F1} GB");
+                            Report(cur, L10n.T("复制原文件 {0} / {1} GB", L10n.Fmt((copied / (1024.0 * 1024 * 1024)), "F1"), L10n.Fmt((total / (1024.0 * 1024 * 1024)), "F1")));
                         }
                     }
                     dst.Flush(true);
@@ -727,14 +732,14 @@ namespace NupEditor
             }
             else
             {
-                progress?.Report("原地修改模式：跳过整包复制，仅重写 meta / TOC / superblock…");
-                Report(50, "原地修改模式，无需复制整包…");
-                Report(80, "准备写入 meta / TOC / superblock…");
+                progress?.Report(L10n.T("原地修改模式：跳过整包复制，仅重写 meta / TOC / superblock…"));
+                Report(50, L10n.T("原地修改模式，无需复制整包…"));
+                Report(80, L10n.T("准备写入 meta / TOC / superblock…"));
             }
 
             ct.ThrowIfCancellationRequested();
-            progress?.Report($"写入 meta（{meta.Length} 字节，{(inplace ? "原地" : "文件尾追加")}）…");
-            Report(90, "写入 meta / TOC / superblock…");
+            progress?.Report(L10n.T("写入 meta（{0} 字节，{1}）…", (meta.Length), ((inplace ? L10n.T("原地") : L10n.T("文件尾追加")))));
+            Report(90, L10n.T("写入 meta / TOC / superblock…"));
             var toc = (byte[])info.Toc.Clone();
             var sb = (byte[])info.Sb.Clone();
 
@@ -788,17 +793,17 @@ namespace NupEditor
                 f.Flush(true);
             }
 
-            progress?.Report("重新打开校验…");
-            Report(95, "重新打开输出并校验 TOC / UUID / TLV…");
+            progress?.Report(L10n.T("重新打开校验…"));
+            Report(95, L10n.T("重新打开输出并校验 TOC / UUID / TLV…"));
             var check = Inspect(dstPath);
             if (!check.TocShaOk || !check.SizeOk)
-                throw new InvalidDataException("写入后校验失败（TOC SHA 或文件大小不一致）");
+                throw new InvalidDataException(L10n.T("写入后校验失败（TOC SHA 或文件大小不一致）"));
             if (!check.Uuid.SequenceEqual(newUuid))
-                throw new InvalidDataException("写入后 UUID 与重算值不一致");
-            // 确认 TOC 中只有目标 pkg 记录发生变化（dir/file/payload 记录一字未动）
+                throw new InvalidDataException(L10n.T("写入后 UUID 与重算值不一致"));
+            // 确认 TOC 中只有目标 pkg 记录发生变化（dir/file/payload 记录未修改）
             for (int i = 0; i < check.Toc.Length; i++)
                 if (!(i >= p.Rec && i < p.Rec + 0x40) && check.Toc[i] != info.Toc[i])
-                    throw new InvalidDataException("写入后 TOC 出现非预期改动");
+                    throw new InvalidDataException(L10n.T("写入后 TOC 出现非预期改动"));
             var checkSt = Analyze(check, dstPath);
             for (int i = 0; i < checkSt.Pkgs.Count; i++)
             {
@@ -806,13 +811,13 @@ namespace NupEditor
                 var a = st.Pkgs[i].Tlvs;
                 var b = checkSt.Pkgs[i].Tlvs;
                 if (a.Count != b.Count || !a.Zip(b, (x, y) => x.Type == y.Type && x.Payload.SequenceEqual(y.Payload)).All(eq => eq))
-                    throw new InvalidDataException($"写入后 pkg{i} 的 meta 发生非预期变化");
+                    throw new InvalidDataException(L10n.T("写入后 pkg{0} 的 meta 发生非预期变化", (i)));
             }
             var chkTlvs = checkSt.Pkgs[target].Tlvs;
             bool nacpOk = chkTlvs.Any(t => t.Type == 0x0002 && t.Payload.Length == 0x4000);
             bool iconOk = opt?.IconJpeg == null || chkTlvs.Any(t => t.Type == 0x0003 && t.Payload.SequenceEqual(opt.IconJpeg));
             if (!nacpOk || !iconOk)
-                throw new InvalidDataException("写入后 TLV 校验失败");
+                throw new InvalidDataException(L10n.T("写入后 TLV 校验失败"));
             var resolvedAfter = Resolve(checkSt);
 
             string types = string.Join(", ", chkTlvs.Select(t => $"{t.Type:X4}({t.Payload.Length}B)"));
@@ -820,26 +825,26 @@ namespace NupEditor
             string uuid = BitConverter.ToString(check.Uuid).Replace("-", "").ToLowerInvariant();
             var lines = new List<string>
             {
-                "══ 写入完成 ══",
-                inPlaceWrite ? "模式: 原地修改（原文件已直接更新，无备份）" : "模式: 备份新文件（原件只读）",
-                $"{(inPlaceWrite ? "目标文件" : "新文件")}: {dstPath}",
-                $"大小: {check.Size:N0} 字节 ({check.Size / (1024.0 * 1024 * 1024):F2} GB)",
-                "── 结构与写入目标 ──",
-                $"  结构: {st.DescribeRoles()}",
-                $"  写入目标: pkg{target} ({tp.Role})",
+                L10n.T("══ 写入完成 ══"),
+                inPlaceWrite ? L10n.T("模式: 原地修改（原文件已直接更新，无备份）") : L10n.T("模式: 备份新文件（原件只读）"),
+                L10n.T("{0}: {1}", ((inPlaceWrite ? L10n.T("目标文件") : L10n.T("新文件"))), (dstPath)),
+                L10n.T("大小: {0} 字节 ({1} GB)", L10n.Fmt((check.Size), "N0"), L10n.Fmt((check.Size / (1024.0 * 1024 * 1024)), "F2")),
+                L10n.T("── 结构与写入目标 ──"),
+                L10n.T("  结构: {0}", (st.DescribeRoles())),
+                L10n.T("  写入目标: pkg{0} ({1})", (target), (tp.Role)),
                 $"  NACP donor: {donorInfo}",
-                "── 目标 pkg 记录 ──",
+                L10n.T("── 目标 pkg 记录 ──"),
                 $"  title=0x{np.TitleId:X16}  ver=0x{np.Version:X}  kind={np.Kind}  flags=0x{np.Flags:X2}",
                 $"  UUID: {uuid}",
                 $"  meta TLV: {types}",
-                "── 写入后有效信息 ──",
-                $"  名称: {resolvedAfter.Name}",
-                $"  版本: {resolvedAfter.DisplayVersion}",
+                L10n.T("── 写入后有效信息 ──"),
+                L10n.T("  名称: {0}", (resolvedAfter.Name)),
+                L10n.T("  版本: {0}", (resolvedAfter.DisplayVersion)),
             };
             foreach (var l in DescribeNacpLines(chkTlvs.First(t => t.Type == 0x0002).Payload))
                 lines.Add("  " + l);
-            lines.Add(inPlaceWrite ? "OK — 已完成，原文件已原地修改（无备份）" : "OK — 已完成，原件未改动");
-            Report(100, "完成");
+            lines.Add(inPlaceWrite ? L10n.T("OK — 已完成，原文件已原地修改（无备份）") : L10n.T("OK — 已完成，原件未改动"));
+            Report(100, L10n.T("完成"));
             return new WriteResult
             {
                 NewPath = dstPath,
@@ -854,7 +859,7 @@ namespace NupEditor
             IProgress<string> progress, IProgress<WriteProgress> progressPct = null)
         {
             if (string.Equals(Path.GetFullPath(srcPath), Path.GetFullPath(dstPath), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("输出路径不能与源文件相同（必须输出为新文件）");
+                throw new InvalidOperationException(L10n.T("输出路径不能与源文件相同（必须输出为新文件）"));
             return WriteFile(srcPath, dstPath, pkgIndex, opt, progress, progressPct);
         }
 
@@ -888,7 +893,7 @@ namespace NupEditor
             public string Role => IsNewest ? "newest" : IsBase ? "base"
                                 : IsUnder ? "under" : IsAddon ? "addon"
                                 : Pkg.Kind == 1 ? "update" : Pkg.Kind == 0 ? "base?" : "other";
-            public string TlvSummary => Tlvs.Count == 0 ? "(无 meta TLV)"
+            public string TlvSummary => Tlvs.Count == 0 ? L10n.T("(无 meta TLV)")
                 : string.Join(", ", Tlvs.Select(t => $"{t.Type:X4}({t.Payload.Length}B)"));
         }
 
@@ -900,8 +905,8 @@ namespace NupEditor
             public int PrimaryIndex => NewestIndex >= 0 ? NewestIndex : (BaseIndex >= 0 ? BaseIndex : 0);
             public string DescribeRoles() =>
                 $"base=pkg{BaseIndex}, newest=pkg{NewestIndex}, " +
-                $"under={(UnderIndex < 0 ? "无" : "pkg" + UnderIndex)}, " +
-                $"addon={(Pkgs.Any(p => p.IsAddon) ? string.Join(",", Pkgs.Where(p => p.IsAddon).Select(p => "pkg" + p.Index)) : "无")}";
+                L10n.T("under={0}, ", ((UnderIndex < 0 ? L10n.T("无") : "pkg" + UnderIndex))) +
+                L10n.T("addon={0}", ((Pkgs.Any(p => p.IsAddon) ? string.Join(",", Pkgs.Where(p => p.IsAddon).Select(p => "pkg" + p.Index)) : L10n.T("无"))));
         }
 
         public sealed class ResolvedMeta
@@ -915,11 +920,11 @@ namespace NupEditor
             public byte[] Icon;
 
             public string Summary() =>
-                $"NACP 来源：{NacpSource}\n" +
-                $"游戏名：{Name}（来源：{NameSource}）\n" +
-                $"发行商：{Publisher}（来源：{PublisherSource}）\n" +
-                $"显示版本：{DisplayVersion}（来源：{VersionSource}）\n" +
-                $"图标：{IconSource}";
+                L10n.T("NACP 来源：{0}\n", (NacpSource)) +
+                L10n.T("游戏名：{0}（来源：{1}）\n", (Name), (NameSource)) +
+                L10n.T("发行商：{0}（来源：{1}）\n", (Publisher), (PublisherSource)) +
+                L10n.T("显示版本：{0}（来源：{1}）\n", (DisplayVersion), (VersionSource)) +
+                L10n.T("图标：{0}", (IconSource));
         }
 
         public static bool IsValidJpeg(byte[] d) =>
@@ -973,6 +978,26 @@ namespace NupEditor
 
         // packed 标题表能否合法解压；合法时应保留 packed 格式写回，否则会被明文覆写毁掉
         public static bool IsPackedNacp(byte[] nacp) => DecompressTitles(nacp) != null;
+
+        public enum NacpTitleState { Packed, Plain, Damaged }
+
+        // 按内容判定标题表形态，而非只看 0x3215：DD2 S2E 等真包 0x3215=1 但 0x0000 起是完整可读的
+        // 16 槽明文标题表（真机安装正常），不能仅凭该字节判「压缩流损坏」。
+        // 合法 packed 优先；否则只要明文区至少一槽有可读名称/发行商即视为 Plain；全乱码/全空才是 Damaged。
+        public static NacpTitleState GetNacpTitleState(byte[] nacp)
+        {
+            if (nacp == null || nacp.Length < NacpSize) return NacpTitleState.Damaged;
+            if (DecompressTitles(nacp) != null) return NacpTitleState.Packed;
+            for (int i = 0; i < NacpPlainTitles; i++)
+            {
+                int e = i * NacpTitleEntry;
+                string n = CStr(nacp, e, 0x200).Trim();
+                string p = CStr(nacp, e + 0x200, 0x100).Trim();
+                if (!string.IsNullOrEmpty(n) && IsReadableText(n)) return NacpTitleState.Plain;
+                if (!string.IsNullOrEmpty(p) && IsReadableText(p)) return NacpTitleState.Plain;
+            }
+            return NacpTitleState.Damaged;
+        }
 
         // 统一按「槽位, 0=名字 / 1=发行商」读出标题表，屏蔽 packed / plain 差异。
         // 若 0x3215=1 但压缩流损坏（曾被按明文误写），退回明文区读取，供规范化修复。
@@ -1256,7 +1281,7 @@ namespace NupEditor
 
             foreach (int i in order)
                 if (st.Pkgs[i].Nacp != null) { r.Nacp = st.Pkgs[i].Nacp; r.NacpPkgIndex = i; break; }
-            r.NacpSource = r.Nacp != null ? $"pkg{r.NacpPkgIndex} TLV0002" : "全部 pkg 均无有效 TLV0002";
+            r.NacpSource = r.Nacp != null ? $"pkg{r.NacpPkgIndex} TLV0002" : L10n.T("全部 pkg 均无有效 TLV0002");
 
             // 游戏名：有效 NACP 可读名称优先（按 packed/plain 正确解码，乱码槽跳过）；否则 0009 → 0005
             var nacpTitles = r.Nacp != null ? ReadNacpTitles(r.Nacp) : null;
@@ -1313,7 +1338,7 @@ namespace NupEditor
                 string tag = PreferredLocalized(st.Pkgs[i].LocalizedIcons, out var val);
                 if (IsValidJpeg(val)) { r.Icon = val; r.IconSource = $"pkg{i} TLV0010[{tag}]"; break; }
             }
-            if (string.IsNullOrEmpty(r.IconSource)) r.IconSource = "全部 pkg 均无有效图标";
+            if (string.IsNullOrEmpty(r.IconSource)) r.IconSource = L10n.T("全部 pkg 均无有效图标");
             return r;
         }
     }

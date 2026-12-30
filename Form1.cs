@@ -19,8 +19,8 @@ public partial class Form1 : Form
     private static readonly int LabelW = ComputeLabelWidth();
     private static int ComputeLabelWidth()
     {
-        string[] labels = { "NUP 文件:", "游戏文件夹:", "游戏名:", "发行商:", "显示版本:", "图标文件:",
-            "输出路径:", "输出文件夹:", "选择 pkg:", "写入目标:", "Title ID:", "pkg 版本:", "Kind:", "Flags:" };
+        string[] labels = { L10n.T("NUP 文件:"), L10n.T("游戏文件夹:"), L10n.T("游戏名:"), L10n.T("发行商:"), L10n.T("显示版本:"), L10n.T("图标文件:"),
+            L10n.T("输出路径:"), L10n.T("输出文件夹:"), L10n.T("选择 pkg:"), L10n.T("写入目标:"), "Title ID:", L10n.T("pkg 版本:"), "Kind:", "Flags:" };
         using var f = new Font("Microsoft YaHei UI", 9F);
         int max = 0;
         foreach (var s in labels) max = Math.Max(max, TextRenderer.MeasureText(s, f).Width);
@@ -33,6 +33,8 @@ public partial class Form1 : Form
     private PictureBox picIcon = null;
     private Label lblStatus = null, lblOutputHint = null;
     private ToolTip iconTip = null;
+    private ToolTip nacpTip = null;
+    private string lastIconTipText = null;
     private ProgressBar progress = null;
     private TabControl tabs = null, editTabs = null;
     private DataGridView dgvLangs = null, dgvFields = null;
@@ -86,7 +88,7 @@ public partial class Form1 : Form
 
     // 游戏诊断与修复顶层页控件
     private TextBox txtDiagNup = null;
-    private TextBox txtDiagReport = null;
+    private RichTextBox txtDiagReport = null;
     private Button btnDiagRun = null, btnDiagFix = null, btnDiagToc = null, btnDiagCancel = null;
     private Button btnDiagFixVersion = null, btnDiagFixStartup = null, btnDiagFixChinese = null;
     private Button btnDiagFixNacp = null;
@@ -114,9 +116,13 @@ public partial class Form1 : Form
     private HomeOrderEstimate lastOrderEstimate = null;
     private string orderAutoOut = null;
 
+    private ComboBox cmbLang = null;
+    private bool langSwitching = false;
+
     public Form1()
     {
-        Text = "NUP 管理器 v1.0.4  2026-12-29";
+        L10n.Init();
+        Text = L10n.T("NUP 管理器 v1.0.5  2026-12-30");
         StartPosition = FormStartPosition.CenterScreen;
         // DPI 策略：DpiUnawareGdiScaled（csproj）+ AutoScaleMode.None。
         // 程序始终按 96 DPI 逻辑坐标布局，Windows 对整个窗口做等比 GDI 缩放，
@@ -132,9 +138,9 @@ public partial class Form1 : Form
     {
         tabs = new TabControl { Dock = DockStyle.Fill };
         // 高 DPI GDI 缩放下切换标签页时，强制整页重绘以清除残影/杂色
-        tabs.SelectedIndexChanged += (s, e) => { tabs.SelectedTab?.Invalidate(true); tabs.SelectedTab?.Update(); };
+        tabs.SelectedIndexChanged += (s, e) => { tabs.SelectedTab?.Invalidate(true); tabs.SelectedTab?.Update(); cmbLang?.BringToFront(); };
         // 顶层四页：「信息修改/压制nup」（内部 4 个子页）、「解包」「游戏诊断与修复」与「游戏文件重组」
-        var editPage = new TabPage("信息修改/压制nup");
+        var editPage = new TabPage(L10n.T("信息修改/压制nup"));
         editTabs = new TabControl { Dock = DockStyle.Fill };
         editTabs.SelectedIndexChanged += (s, e) => { editTabs.SelectedTab?.Invalidate(true); editTabs.SelectedTab?.Update(); };
         editTabs.TabPages.Add(BuildBasicTab());
@@ -153,7 +159,7 @@ public partial class Form1 : Form
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         progress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         lblStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true, Text = "就绪" };
+            AutoEllipsis = true, Text = L10n.T("就绪") };
         var logPanel = new Panel { Dock = DockStyle.Bottom, Height = 266 };
         logPanel.Controls.Add(txtLog);
         logPanel.Controls.Add(progress);
@@ -162,8 +168,48 @@ public partial class Form1 : Form
         // 黑底日志 / 进度 / 状态条只放在第一个子页（基础信息），其余 3 个子页不显示
         editTabs.TabPages[0].Controls.Add(logPanel);
         Controls.Add(tabs);
-        Log("提示：在首页顶部选择「修改方式」（默认 NUP 文件），界面会自动切换为对应布局。只改容器元数据（NACP / 图标 / TLV / pkg 记录），游戏本体不动。");
-        Log("NUP 文件方式：默认勾选「备份原文件」输出新文件，取消勾选则原地修改；游戏文件夹方式：改动暂存在内存，压制时写入新 NUP，源文件夹只读。两种方式共用全部编辑页与输出路径。");
+        // 语言下拉框悬浮于窗体最上层右上角，不占用额外高度、不随页签切换隐藏（标题保持中文）
+        // 标准 ComboBox 受系统最小高度限制（25 px），自绘固定项高 16 px 可将实际高度压至 22 px
+        cmbLang = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList,
+            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 16,
+            Width = 96, Height = 19,
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(ClientSize.Width - 106, 2),
+            Tag = "L10N_LOCK", Font = Font };
+        cmbLang.DrawItem += (s, e) =>
+        {
+            var cb = (ComboBox)s;
+            if (e.Index < 0 || e.Index >= cb.Items.Count) return;
+            bool sel = (e.State & DrawItemState.Selected) != 0;
+            using (var br = new SolidBrush(sel ? SystemColors.Highlight : SystemColors.Window))
+                e.Graphics.FillRectangle(br, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, cb.Items[e.Index].ToString(), cb.Font, e.Bounds,
+                sel ? SystemColors.HighlightText : cb.ForeColor,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+        };
+        cmbLang.Items.Add("中文");
+        cmbLang.Items.Add("English");
+        cmbLang.Items.Add(L10n.T("跟随系统"));
+        cmbLang.SelectedIndex = L10n.Auto ? 2 : (L10n.Lang == "en" ? 1 : 0);
+        cmbLang.SelectedIndexChanged += (s, e) =>
+        {
+            // 修改 Items[2] 文案也会触发 SelectedIndexChanged，需重入保护
+            if (langSwitching) return;
+            langSwitching = true;
+            try
+            {
+                L10n.SetLang(cmbLang.SelectedIndex == 2 ? "auto" : cmbLang.SelectedIndex == 1 ? "en" : "zh");
+                cmbLang.Items[2] = L10n.T("跟随系统");
+                L10n.ApplyTo(this);
+                ApplyTips();
+                cmbLang.BringToFront();
+            }
+            finally { langSwitching = false; }
+        };
+        Controls.Add(cmbLang);
+        cmbLang.BringToFront();
+        Log(L10n.T("提示：在首页顶部选择「修改方式」（默认 NUP 文件），界面会自动切换为对应布局。只改容器元数据（NACP / 图标 / TLV / pkg 记录），游戏数据不修改。"));
+        Log(L10n.T("NUP 文件方式：默认勾选「备份原文件」输出新文件，取消勾选则原地修改；游戏文件夹方式：改动暂存在内存，压制时写入新 NUP，源文件夹只读。两种方式共用全部编辑页与输出路径。"));
     }
 
     // 垂直堆叠容器：每加一个控件自动占一行，宽度由 TableLayoutPanel 按 100% 分配，
@@ -198,7 +244,7 @@ public partial class Form1 : Form
 
     private TabPage BuildBasicTab()
     {
-        var page = new TabPage("基础信息");
+        var page = new TabPage(L10n.T("基础信息"));
         var stack = MakeStack();
         stack.Padding = new Padding(8, 8, 8, 6); // 按钮行下边距 4px + 此处 6px = 距日志框上沿 10px
         page.Controls.Add(stack);
@@ -211,10 +257,10 @@ public partial class Form1 : Form
         // 修改方式选择行：决定首页显示 NUP 文件布局还是游戏文件夹布局
         var modeRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty,
             Padding = new Padding(8, 0, 0, 0), WrapContents = false };
-        modeRow.Controls.Add(new Label { Text = "修改方式:", AutoSize = true,
+        modeRow.Controls.Add(new Label { Text = L10n.T("修改方式:"), AutoSize = true,
             Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold), Margin = new Padding(0, 0, 14, 0) });
-        rbModeNup = new RadioButton { Text = "NUP 文件", Checked = true, AutoSize = true, Margin = new Padding(0, 0, 24, 0) };
-        rbModeFolder = new RadioButton { Text = "游戏文件夹", AutoSize = true, Margin = new Padding(0, 0, 8, 0) };
+        rbModeNup = new RadioButton { Text = L10n.T("NUP 文件"), Checked = true, AutoSize = true, Margin = new Padding(0, 0, 24, 0) };
+        rbModeFolder = new RadioButton { Text = L10n.T("游戏文件夹"), AutoSize = true, Margin = new Padding(0, 0, 8, 0) };
         rbModeNup.CheckedChanged += (s, e) => { if (rbModeNup.Checked) SwitchEditMode(EditMode.Nup); };
         rbModeFolder.CheckedChanged += (s, e) => { if (rbModeFolder.Checked) SwitchEditMode(EditMode.Folder); };
         modeRow.Controls.Add(rbModeNup);
@@ -223,17 +269,17 @@ public partial class Form1 : Form
 
         // 源路径行：按修改方式只显示对应的一行
         rowNupSource = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        rowNupSource.Controls.Add(MakeRow("NUP 文件:", out txtNup, "选择 nup 文件…",
-            MakeButton("浏览…", 82, (s, e) =>
+        rowNupSource.Controls.Add(MakeRow(L10n.T("NUP 文件:"), out txtNup, L10n.T("选择 nup 文件…"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var ofd = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*" };
+                using var ofd = new OpenFileDialog { Filter = L10n.T("NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*") };
                 if (ofd.ShowDialog() == DialogResult.OK) OpenNupFile(ofd.FileName);
             })));
         rowFolderSource = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-        rowFolderSource.Controls.Add(MakeRow("游戏文件夹:", out txtArcFolder, "选择已解包的游戏文件夹…",
-            MakeButton("浏览…", 82, (s, e) =>
+        rowFolderSource.Controls.Add(MakeRow(L10n.T("游戏文件夹:"), out txtArcFolder, L10n.T("选择已解包的游戏文件夹…"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var fbd = new FolderBrowserDialog { Description = "选择已解包的游戏文件夹（含 base / updates / dlc 或 nup-manifest.json）" };
+                using var fbd = new FolderBrowserDialog { Description = L10n.T("选择已解包的游戏文件夹（含 base / updates / dlc 或 nup-manifest.json）") };
                 if (fbd.ShowDialog() == DialogResult.OK) OpenGameFolder(fbd.SelectedPath);
             })));
         // 源路径行左右与下方编辑区严格对齐（左侧 8px 内边距，右侧避开图标预览列）
@@ -263,13 +309,13 @@ public partial class Form1 : Form
         left.RowCount = 7;
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        left.Controls.Add(MakeRow("游戏名:", out txtName, "输入 HOME 显示的游戏名（填进 16 个语言槽）"), 0, 0);
-        left.Controls.Add(MakeRow("发行商:", out txtPublisher, "（可留空，保留原值）"), 0, 1);
-        left.Controls.Add(MakeRow("显示版本:", out txtVersion, "如 1.0.12（可留空，保留原值）"), 0, 2);
-        left.Controls.Add(MakeRow("图标文件:", out txtIcon, "选择图片…",
-            MakeButton("选图…", 82, (s, e) =>
+        left.Controls.Add(MakeRow(L10n.T("游戏名:"), out txtName, L10n.T("输入 HOME 显示的游戏名（填进 16 个语言槽）")), 0, 0);
+        left.Controls.Add(MakeRow(L10n.T("发行商:"), out txtPublisher, L10n.T("（可留空，保留原值）")), 0, 1);
+        left.Controls.Add(MakeRow(L10n.T("显示版本:"), out txtVersion, L10n.T("如 1.0.12（可留空，保留原值）")), 0, 2);
+        left.Controls.Add(MakeRow(L10n.T("图标文件:"), out txtIcon, L10n.T("选择图片…"),
+            MakeButton(L10n.T("选图…"), 82, (s, e) =>
             {
-                using var ofd = new OpenFileDialog { Filter = "图片 (*.jpg;*.png;*.jpeg;*.bmp)|*.jpg;*.png;*.jpeg;*.bmp" };
+                using var ofd = new OpenFileDialog { Filter = L10n.T("图片 (*.jpg;*.png;*.jpeg;*.bmp)|*.jpg;*.png;*.jpeg;*.bmp") };
                 if (ofd.ShowDialog() == DialogResult.OK)
                 {
                     txtIcon.Text = ofd.FileName;
@@ -277,14 +323,14 @@ public partial class Form1 : Form
                     PreviewIcon(); // 选图后直接刷新预览，无需额外按钮
                 }
             })), 0, 3);
-        lblOutputHint = MakeLabel("输出 NUP 文件:");
+        lblOutputHint = MakeLabel(L10n.T("输出 NUP 文件:"));
         left.Controls.Add(lblOutputHint, 0, 4);
-        btnOutputBrowse = MakeButton("浏览…", 82, (s, e) =>
+        btnOutputBrowse = MakeButton(L10n.T("浏览…"), 82, (s, e) =>
         {
-            using var sfd = new SaveFileDialog { Filter = "NUP 文件 (*.nup)|*.nup", FileName = SuggestOutputName() };
+            using var sfd = new SaveFileDialog { Filter = L10n.T("NUP 文件 (*.nup)|*.nup"), FileName = SuggestOutputName() };
             if (sfd.ShowDialog() == DialogResult.OK) SetOutputPath(sfd.FileName, false);
         });
-        left.Controls.Add(MakeRow("输出路径:", out txtOutput, "自动或手动指定", btnOutputBrowse), 0, 5);
+        left.Controls.Add(MakeRow(L10n.T("输出路径:"), out txtOutput, L10n.T("自动或手动指定"), btnOutputBrowse), 0, 5);
         txtOutput.TextChanged += (s, e) => { if (!settingOutputText) autoOutputPath = null; };
         main.Controls.Add(left, 0, 0);
 
@@ -294,7 +340,7 @@ public partial class Form1 : Form
         picIcon = new PictureBox { Size = new Size(previewH, previewH), Location = new Point(0, 0),
             Anchor = AnchorStyles.Top | AnchorStyles.Left,
             SizeMode = PictureBoxSizeMode.Zoom, BorderStyle = BorderStyle.FixedSingle, Margin = Padding.Empty };
-        iconTip.SetToolTip(picIcon, "未选择图标 / 打开 NUP 或游戏文件夹后自动显示包内图标");
+        iconTip.SetToolTip(picIcon, L10n.T("未选择图标 / 打开 NUP 或游戏文件夹后自动显示包内图标"));
         previewCol.Controls.Add(picIcon);
         main.Controls.Add(previewCol, 1, 0);
         // +16 为 main 自身上下 Padding，+4 为 AddStack 附加的下 Margin，+2 防 1px 裁切
@@ -303,7 +349,7 @@ public partial class Form1 : Form
         // 备份原文件：紧随输出路径下方（与输出相关），仅「NUP 文件」方式显示
         chkBackup = new CheckBox
         {
-            Text = "备份原文件（推荐：输出新文件；不勾选将直接原地修改原文件，存在损坏且不可恢复的风险）",
+            Text = L10n.T("备份原文件（推荐：输出新文件；不勾选将直接原地修改原文件，存在损坏且不可恢复的风险）"),
             Checked = true, AutoSize = false, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4),
             Padding = new Padding(8, 0, 0, 0), // 与上方编辑区标签左端对齐
             Font = new Font("Microsoft YaHei UI", 8.5F),
@@ -317,15 +363,15 @@ public partial class Form1 : Form
         packOpts.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LabelW));
         packOpts.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         packOpts.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        packOpts.Controls.Add(new Label { Text = "压制选项:", Dock = DockStyle.Fill, AutoSize = false,
+        packOpts.Controls.Add(new Label { Text = L10n.T("压制选项:"), Dock = DockStyle.Fill, AutoSize = false,
             TextAlign = ContentAlignment.MiddleLeft, Margin = Padding.Empty }, 0, 0);
         var packFields = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
         cmbPackLevel = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140, Margin = new Padding(0, 0, 16, 0) };
         cmbPackLevel.Items.AddRange(new object[] { "Fast (1)", "Balanced (3)", "Smaller (9)" });
         cmbPackLevel.SelectedIndex = 1;
         packFields.Controls.Add(cmbPackLevel);
-        chkPackLargeRaw = new CheckBox { Text = ">256 MiB 存 raw", Checked = true, AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
-        chkPackVerify = new CheckBox { Text = "提交前全量复验", Checked = true, AutoSize = true };
+        chkPackLargeRaw = new CheckBox { Text = L10n.T(">256 MiB 存 raw"), Checked = true, AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        chkPackVerify = new CheckBox { Text = L10n.T("提交前全量复验"), Checked = true, AutoSize = true };
         packFields.Controls.Add(chkPackLargeRaw);
         packFields.Controls.Add(chkPackVerify);
         packOpts.Controls.Add(packFields, 1, 0);
@@ -334,7 +380,7 @@ public partial class Form1 : Form
         // 本地保存网络图标副本：两种修改方式共用，默认勾选
         chkSaveIconCopy = new CheckBox
         {
-            Text = "在本地保存图标文件副本（勾选时，从网络下载的图标同时保存到程序目录下的 icon 文件夹）",
+            Text = L10n.T("在本地保存图标文件副本（勾选时，从网络下载的图标同时保存到程序目录下的 icon 文件夹）"),
             Checked = true, AutoSize = false, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4),
             Padding = new Padding(8, 0, 0, 0), // 与上方编辑区标签左端对齐
             Font = new Font("Microsoft YaHei UI", 8.5F),
@@ -359,13 +405,13 @@ public partial class Form1 : Form
         applyBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var actionBar = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
-        btnLookup = MakeButton("按 Title ID 查询", 140, (s, e) => LookupTitleId());
-        btnApply = MakeButton("应用（修改游戏信息）", 210, (s, e) => ApplySingle());
+        btnLookup = MakeButton(L10n.T("按 Title ID 查询"), 140, (s, e) => LookupTitleId());
+        btnApply = MakeButton(L10n.T("应用（修改游戏信息）"), 210, (s, e) => ApplySingle());
         btnApply.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
-        btnApplyCancel = MakeButton("取消应用", 96, (s, e) => applyCts?.Cancel());
-        btnPack = MakeButton("压制（文件夹 → NUP）", 190, (s, e) => PackFolder());
+        btnApplyCancel = MakeButton(L10n.T("取消应用"), 96, (s, e) => applyCts?.Cancel());
+        btnPack = MakeButton(L10n.T("压制（文件夹 → NUP）"), 190, (s, e) => PackFolder());
         btnPack.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
-        btnPackCancel = MakeButton("取消压制", 96, (s, e) => packCts?.Cancel());
+        btnPackCancel = MakeButton(L10n.T("取消压制"), 96, (s, e) => packCts?.Cancel());
         actionBar.Controls.Add(btnLookup);
         actionBar.Controls.Add(btnApply);
         actionBar.Controls.Add(btnApplyCancel);
@@ -381,23 +427,23 @@ public partial class Form1 : Form
     // ==================== 独立「解包」页（只读原件；压制已移至首页） ====================
     private TabPage BuildArchiveTab()
     {
-        var page = new TabPage("解包");
+        var page = new TabPage(L10n.T("解包"));
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        AddStack(stack, MakeLabel("解包：NUP → 文件夹（只读原件，逐文件 SHA-256 校验）", true), 22);
-        AddStack(stack, MakeRow("NUP 文件:", out txtArcNup, "选择 nup 文件…",
-            MakeButton("浏览…", 82, (s, e) =>
+        AddStack(stack, MakeLabel(L10n.T("解包：NUP → 文件夹（只读原件，逐文件 SHA-256 校验）"), true), 22);
+        AddStack(stack, MakeRow(L10n.T("NUP 文件:"), out txtArcNup, L10n.T("选择 nup 文件…"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var ofd = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*" };
+                using var ofd = new OpenFileDialog { Filter = L10n.T("NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*") };
                 if (ofd.ShowDialog() == DialogResult.OK) SetArchiveNup(ofd.FileName);
             }),
-            MakeButton("读取结构", 84, (s, e) => LoadArchivePkgs(txtArcNup.Text))), RowH + 4);
+            MakeButton(L10n.T("读取结构"), 84, (s, e) => LoadArchivePkgs(txtArcNup.Text))), RowH + 4);
 
-        AddStack(stack, MakeRow("输出文件夹:", out txtArcOutDir, "自动: <NUP 文件名>-extracted（必须不存在）",
-            MakeButton("浏览…", 82, (s, e) =>
+        AddStack(stack, MakeRow(L10n.T("输出文件夹:"), out txtArcOutDir, L10n.T("自动: <NUP 文件名>-extracted（必须不存在）"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var fbd = new FolderBrowserDialog { Description = "选择解包输出文件夹的父目录" };
+                using var fbd = new FolderBrowserDialog { Description = L10n.T("选择解包输出文件夹的父目录") };
                 if (fbd.ShowDialog() == DialogResult.OK)
                 {
                     string stem = Path.GetFileNameWithoutExtension(txtArcNup.Text);
@@ -411,7 +457,7 @@ public partial class Form1 : Form
         var pkgRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         pkgRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LabelW));
         pkgRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        pkgRow.Controls.Add(MakeLabel("选择 pkg:"), 0, 0);
+        pkgRow.Controls.Add(MakeLabel(L10n.T("选择 pkg:")), 0, 0);
         lstArcPkgs = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false,
             Font = new Font("Microsoft YaHei UI", 8.5F), Margin = new Padding(0, 0, 0, 4) };
         pkgRow.Controls.Add(lstArcPkgs, 1, 0);
@@ -420,9 +466,9 @@ public partial class Form1 : Form
         AddStack(stack, pkgRow, pkgRowsH);
 
         var extractOpts = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
-        chkArcControl = new CheckBox { Text = "导出 control（从 meta TLV）", Checked = true, AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
-        chkArcNoExefs = new CheckBox { Text = "跳过 exefs", AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
-        chkArcNoRomfs = new CheckBox { Text = "跳过 romfs", AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        chkArcControl = new CheckBox { Text = L10n.T("导出 control（从 meta TLV）"), Checked = true, AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        chkArcNoExefs = new CheckBox { Text = L10n.T("跳过 exefs"), AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
+        chkArcNoRomfs = new CheckBox { Text = L10n.T("跳过 romfs"), AutoSize = true, Margin = new Padding(0, 0, 16, 0) };
         extractOpts.Controls.Add(chkArcControl);
         extractOpts.Controls.Add(chkArcNoExefs);
         extractOpts.Controls.Add(chkArcNoRomfs);
@@ -436,9 +482,9 @@ public partial class Form1 : Form
         extractBtnRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var extractBtns = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
-        btnArcExtract = MakeButton("开始解包", 180, (s, e) => StartExtract());
+        btnArcExtract = MakeButton(L10n.T("开始解包"), 180, (s, e) => StartExtract());
         btnArcExtract.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
-        btnArcCancel = MakeButton("取消解包", 130, (s, e) => arcCts?.Cancel());
+        btnArcCancel = MakeButton(L10n.T("取消解包"), 130, (s, e) => arcCts?.Cancel());
         btnArcCancel.Enabled = false;
         btnArcCancel.Margin = Padding.Empty;
         extractBtns.Controls.Add(btnArcExtract);
@@ -446,7 +492,7 @@ public partial class Form1 : Form
         extractBtnRow.Controls.Add(extractBtns, 1, 0);
         AddStack(stack, extractBtnRow, RowH + 8);
 
-        AddStack(stack, MakeLabel("提示：解包后切回「信息修改/压制nup」页，将「修改方式」切到「游戏文件夹」并打开解包目录，即可查看/修改游戏信息与图标，再设置输出路径并点「压制」。", true), 22);
+        AddStack(stack, MakeLabel(L10n.T("提示：解包后切回「信息修改/压制nup」页，将「修改方式」切到「游戏文件夹」并打开解包目录，即可查看/修改游戏信息与图标，再设置输出路径并点「压制」。"), true), 22);
 
         var logPanel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         txtArcLog = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
@@ -455,7 +501,7 @@ public partial class Form1 : Form
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220) };
         arcProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         arcStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true, Text = "就绪" };
+            AutoEllipsis = true, Text = L10n.T("就绪") };
         logPanel.Controls.Add(txtArcLog);
         logPanel.Controls.Add(arcProgress);
         logPanel.Controls.Add(arcStatus);
@@ -502,7 +548,7 @@ public partial class Form1 : Form
         string cur = txtArcOutDir.Text.Trim();
         bool autoSafe = txtArcOutDir.ForeColor == Color.Gray ||
             string.IsNullOrEmpty(cur) ||
-            cur.StartsWith("自动:", StringComparison.Ordinal) ||
+            cur.StartsWith(L10n.T("自动:"), StringComparison.Ordinal) ||
             (arcAutoOutDir != null && string.Equals(cur, arcAutoOutDir, StringComparison.OrdinalIgnoreCase));
         if (autoSafe)
         {
@@ -515,10 +561,10 @@ public partial class Form1 : Form
 
     private void LoadArchivePkgs(string nupPath)
     {
-        if (string.IsNullOrWhiteSpace(nupPath) || !File.Exists(nupPath)) { LogArc("请先选择有效的 NUP 文件"); return; }
+        if (string.IsNullOrWhiteSpace(nupPath) || !File.Exists(nupPath)) { LogArc(L10n.T("请先选择有效的 NUP 文件")); return; }
         RunArchiveAsync(ct =>
         {
-            LogArc("只读解析 NUP 结构…");
+            LogArc(L10n.T("只读解析 NUP 结构…"));
             using var ar = NupArchive.Open(nupPath, ct);
             BeginInvoke(new Action(() =>
             {
@@ -530,22 +576,22 @@ public partial class Form1 : Form
                         $"files={p.Files.Count} TLV=[{string.Join(",", p.Tlvs.Select(t => t.Type.ToString("X4")))}]", true);
                 }
             }));
-            LogArc($"解析完成：{ar.Packages.Count} pkg / {ar.Files.Count} 文件 / 未压缩 {ar.UncompressedTotal / (1024.0 * 1024 * 1024):F2} GB；默认全选");
+            LogArc(L10n.T("解析完成：{0} pkg / {1} 文件 / 未压缩 {2} GB；默认全选", (ar.Packages.Count), (ar.Files.Count), L10n.Fmt((ar.UncompressedTotal / (1024.0 * 1024 * 1024)), "F2")));
         });
     }
 
     private void StartExtract()
     {
         if (string.IsNullOrWhiteSpace(txtArcNup.Text) || !File.Exists(txtArcNup.Text))
-        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请先选择有效的 NUP 文件"), L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string outDir = txtArcOutDir.Text.Trim();
         if (string.IsNullOrWhiteSpace(outDir)) outDir = Path.Combine(Path.GetDirectoryName(txtArcNup.Text),
             Path.GetFileNameWithoutExtension(txtArcNup.Text) + "-extracted");
         if (Directory.Exists(outDir) || File.Exists(outDir))
-        { MessageBox.Show(this, "输出文件夹已存在，解包不会覆盖已有文件：\n" + outDir, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        { MessageBox.Show(this, L10n.T("输出文件夹已存在，解包不会覆盖已有文件：\n") + outDir, L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         var selected = new List<int>();
         for (int i = 0; i < lstArcPkgs.Items.Count; i++) if (lstArcPkgs.GetItemChecked(i)) selected.Add(i);
-        if (selected.Count == 0) { MessageBox.Show(this, "请至少勾选一个 pkg", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (selected.Count == 0) { MessageBox.Show(this, L10n.T("请至少勾选一个 pkg"), L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string nup = txtArcNup.Text;
         var opt = new ExtractOptions
         {
@@ -584,11 +630,11 @@ public partial class Form1 : Form
     {
         try
         {
-            if (!Directory.Exists(path)) { Log("文件夹不存在"); return; }
-            Log($"读取游戏文件夹 {path} …");
+            if (!Directory.Exists(path)) { Log(L10n.T("文件夹不存在")); return; }
+            Log(L10n.T("读取游戏文件夹 {0} …", (path)));
             var specs = NupArchive.ReadFolderPackages(path);
             if (specs.Count == 0)
-                throw new InvalidDataException("未找到可识别的 pkg 文件夹（base / updates/<ver> / dlc/<tid>/<ver>）");
+                throw new InvalidDataException(L10n.T("未找到可识别的 pkg 文件夹（base / updates/<ver> / dlc/<tid>/<ver>）"));
 
             var pkgs = new List<PkgRecord>();
             var tlvSets = new List<List<Tlv>>();
@@ -612,7 +658,7 @@ public partial class Form1 : Form
             currentInfo = null; currentStructure = st; currentResolved = resolved;
 
             bool hasManifest = File.Exists(System.IO.Path.Combine(path, "nup-manifest.json"));
-            Log($"文件夹模式：{specs.Count} 个 pkg（{st.DescribeRoles()}）；meta 来源={(hasManifest ? "nup-manifest.json" : "目录布局 + control 文件")}");
+            Log(L10n.T("文件夹模式：{0} 个 pkg（{1}）；meta 来源={2}", (specs.Count), (st.DescribeRoles()), ((hasManifest ? "nup-manifest.json" : L10n.T("目录布局 + control 文件")))));
             foreach (var pm in st.Pkgs)
                 Log($"  pkg{pm.Index} [{pm.Role}] {specs[pm.Index].Rel} title=0x{pm.Pkg.TitleId:X16} ver=0x{pm.Pkg.Version:X} meta=[{pm.TlvSummary}]");
             LoadBasicFields(resolved);
@@ -626,17 +672,17 @@ public partial class Form1 : Form
             if (autoOutputPath != null || outputPlaceholder)
             {
                 SetOutputPath(SuggestPackOutputName(), true);
-                Log("输出路径已自动更新: " + txtOutput.Text);
+                Log(L10n.T("输出路径已自动更新: ") + txtOutput.Text);
             }
-            else Log("输出路径保持手动指定: " + txtOutput.Text);
+            else Log(L10n.T("输出路径保持手动指定: ") + txtOutput.Text);
             UpdateModeUi();
-            Log("已按完整结构加载全部编辑页；修改暂存在内存，点「压制」时写入新 NUP，源文件夹不动");
+            Log(L10n.T("已按完整结构加载全部编辑页；修改暂存在内存，点「压制」时写入新 NUP，源文件夹不修改"));
         }
         catch (Exception ex)
         {
             sourceKind = SourceKind.None; currentFolder = null; folderSpecs = null;
             UpdateModeUi();
-            Log("读取文件夹失败: " + ex.Message);
+            Log(L10n.T("读取文件夹失败: ") + ex.Message);
         }
     }
 
@@ -658,7 +704,7 @@ public partial class Form1 : Form
         fileOverrides = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
         int target = opt.TargetPkgIndex ?? currentStructure.PrimaryIndex;
-        if (target < 0 || target >= specs.Count) throw new InvalidDataException("写入目标 pkg 无效");
+        if (target < 0 || target >= specs.Count) throw new InvalidDataException(L10n.T("写入目标 pkg 无效"));
         var sp = specs[target];
         var donorNacp = currentResolved.Nacp;
         string version = opt.DisplayVersion;
@@ -687,29 +733,29 @@ public partial class Form1 : Form
             if (File.Exists(nacpPath)) fileOverrides[nacpPath] = nacp;
             if (File.Exists(iconPath) && icon != null) fileOverrides[iconPath] = icon;
         }
-        Log($"压制将套用修改：目标 pkg{target}（{currentStructure.Pkgs[target].Role}），donor NACP={currentResolved.NacpSource}");
+        Log(L10n.T("压制将套用修改：目标 pkg{0}（{1}），donor NACP={2}", (target), (currentStructure.Pkgs[target].Role), (currentResolved.NacpSource)));
     }
 
     private void PackFolder()
     {
         if (busy) return;
         if (sourceKind != SourceKind.Folder || string.IsNullOrWhiteSpace(currentFolder) || !Directory.Exists(currentFolder))
-        { MessageBox.Show(this, "请先在「基础信息」页选择「游戏文件夹」方式并打开解包目录", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请先在「基础信息」页选择「游戏文件夹」方式并打开解包目录"), L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string outNup = txtOutput.ForeColor == Color.Gray ? "" : txtOutput.Text.Trim();
         if (string.IsNullOrWhiteSpace(outNup) || outNup.Contains("…")) outNup = SuggestPackOutputName();
         if (!outNup.EndsWith(".nup", StringComparison.OrdinalIgnoreCase)) outNup += ".nup";
         if (File.Exists(outNup) || Directory.Exists(outNup))
-        { MessageBox.Show(this, "输出文件已存在，压制不会覆盖：\n" + outNup, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        { MessageBox.Show(this, L10n.T("输出文件已存在，压制不会覆盖：\n") + outNup, L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
         NupCore.WriteOptions opt;
         try { opt = CollectOptions(); }
         catch (Exception ex)
-        { MessageBox.Show(this, "参数错误: " + ex.Message, "参数错误", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        { MessageBox.Show(this, L10n.T("参数错误: ") + ex.Message, L10n.T("参数错误"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         var errs = NupCore.ValidateOptions(opt);
         if (errs.Count > 0)
         {
-            MessageBox.Show(this, "以下新值无效，请修正后再压制：\n\n - " + string.Join("\n - ", errs),
-                "参数校验失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L10n.T("以下新值无效，请修正后再压制：\n\n - ") + string.Join("\n - ", errs),
+                L10n.T("参数校验失败"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         List<NupArchive.PkgSpec> editedSpecs = null;
@@ -719,7 +765,7 @@ public partial class Form1 : Form
             if (HasMetaChanges(opt)) PrepareFolderPackOverrides(opt, out editedSpecs, out fileOverrides);
         }
         catch (Exception ex)
-        { MessageBox.Show(this, "准备压制元数据失败: " + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        { MessageBox.Show(this, L10n.T("准备压制元数据失败: ") + ex.Message, L10n.T("错误"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
 
         int level = cmbPackLevel.SelectedIndex == 0 ? 1 : cmbPackLevel.SelectedIndex == 2 ? 9 : 3;
         var packOpt = new PackOptions
@@ -732,7 +778,7 @@ public partial class Form1 : Form
         void StartPack(bool direct, bool degraded = false)
         {
             packOpt.HomeDirectOrder = direct;
-            Log($"开始压制 {src} → {outNup}（档位 {level}，大文件 raw={packOpt.LargeRaw}，重组策略={packOpt.HomeDirectOrder}，复验={packOpt.Verify}）");
+            Log(L10n.T("开始压制 {0} → {1}（档位 {2}，大文件 raw={3}，重组策略={4}，复验={5}）", (src), (outNup), (level), (packOpt.LargeRaw), (packOpt.HomeDirectOrder), (packOpt.Verify)));
             RunPackAsync(ct =>
             {
                 var res = NupArchive.Pack(src, outNup, packOpt,
@@ -741,22 +787,22 @@ public partial class Form1 : Form
                 SetProgress(100);
                 if (degraded)
                 {
-                    LogOnly("【提示】" + BuildPackDegradedNotice().Replace("\r\n", " "));
+                    LogOnly(L10n.T("【提示】") + BuildPackDegradedNotice().Replace("\r\n", " "));
                     BeginInvoke(new Action(() =>
                     {
-                        lblStatus.Text = "就绪";
-                        MessageBox.Show(this, BuildPackDegradedNotice(), "未进行游戏文件重组",
+                        lblStatus.Text = L10n.T("就绪");
+                        MessageBox.Show(this, BuildPackDegradedNotice(), L10n.T("未进行游戏文件重组"),
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     }));
                 }
-                else BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
+                else BeginInvoke(new Action(() => lblStatus.Text = L10n.T("就绪")));
             });
         }
         busy = true;
         var preCts = new CancellationTokenSource();
         packCts = preCts;
         SetBusy(true);
-        lblStatus.Text = "正在分析压制结构（只读，仅读文件指纹，可点「取消压制」中止）…";
+        lblStatus.Text = L10n.T("正在分析压制结构（只读，仅读文件指纹，可点「取消压制」中止）…");
         void EndPreAnalysis()
         {
             if (ReferenceEquals(packCts, preCts)) { packCts?.Dispose(); packCts = null; }
@@ -766,8 +812,8 @@ public partial class Form1 : Form
         void CancelPreAnalysis()
         {
             EndPreAnalysis();
-            LogOnly("已取消压制，未写入任何文件");
-            lblStatus.Text = "就绪";
+            LogOnly(L10n.T("已取消压制，未写入任何文件"));
+            lblStatus.Text = L10n.T("就绪");
         }
         Task.Run(() =>
         {
@@ -784,11 +830,11 @@ public partial class Form1 : Form
                     {
                         LogOnly(pv.Summary);
                         string msg = BuildHomeOrderPrompt(pv.ExpandBytesUpper, true);
-                        var ans = MessageBox.Show(this, msg, "游戏文件重组", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                        var ans = MessageBox.Show(this, msg, L10n.T("游戏文件重组"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                         if (ans == DialogResult.Cancel)
                         {
-                            LogOnly("已取消压制，未写入任何文件");
-                            lblStatus.Text = "就绪";
+                            LogOnly(L10n.T("已取消压制，未写入任何文件"));
+                            lblStatus.Text = L10n.T("就绪");
                             return;
                         }
                         direct = ans == DialogResult.Yes;
@@ -808,8 +854,8 @@ public partial class Form1 : Form
                 {
                     if (preCts.IsCancellationRequested) { CancelPreAnalysis(); return; }
                     EndPreAnalysis();
-                    Log("压制前分析失败（不影响压制，按默认策略继续）: " + ex.Message);
-                    Log("注意：本次未进行游戏文件重组优化，输出为默认压制文件；完成后另会弹出提示。");
+                    Log(L10n.T("压制前分析失败（不影响压制，按默认策略继续）: ") + ex.Message);
+                    Log(L10n.T("注意：本次未进行游戏文件重组优化，输出为默认压制文件；完成后另会弹出提示。"));
                     StartPack(false, true);
                 }));
             }
@@ -819,8 +865,8 @@ public partial class Form1 : Form
     // 压制前分析失败、降级为默认压制时的明确告知文案
     internal static string BuildPackDegradedNotice()
     {
-        return "本次压制前分析失败，已按默认策略完成压制，未进行游戏文件重组优化。\r\n" +
-               "用 SeedSwap 安装时可能占用主机双倍存储空间；如需避免，可对输出的 NUP 使用「游戏文件重组」页处理。";
+        return L10n.T("本次压制前分析失败，已按默认策略完成压制，未进行游戏文件重组优化。\r\n") +
+               L10n.T("用 SeedSwap 安装时可能占用主机双倍存储空间；如需避免，可对输出的 NUP 使用「游戏文件重组」页处理。");
     }
 
     // 策略询问文案（用户定稿，简洁直述）；forPack=true 用于文件夹压制，false 用于另存
@@ -829,12 +875,12 @@ public partial class Form1 : Form
         string size = growBytes >= 1_000_000_000
             ? $"{growBytes / 1e9:F2} GB" : $"{growBytes / 1e6:F1} MB";
         string head = forPack
-            ? "当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间，"
-            : "当前游戏会在使用seedswap安装时占用主机双倍存储空间，";
-        return head + "进行游戏文件重组优化后，" +
-               "可通过seedswap串流安装，不占用额外空间。" +
-               $"预计重组会使游戏文件变大 {size}。\r\n" +
-               "需要进行文件重组，请选择“是”；不重组，选择“否”；不进入下一步，选择“取消”。";
+            ? L10n.T("当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间，")
+            : L10n.T("当前游戏会在使用seedswap安装时占用主机双倍存储空间，");
+        return head + L10n.T("进行游戏文件重组优化后，") +
+               L10n.T("可通过seedswap串流安装，不占用额外空间。") +
+               L10n.T("预计重组会使游戏文件变大 {0}。\r\n", (size)) +
+               L10n.T("需要进行文件重组，请选择“是”；不重组，选择“否”；不进入下一步，选择“取消”。");
     }
 
     // 重组另存的原子提交：outPath 由本次 WriteFile 刚写出，必然已存在，需覆盖替换
@@ -860,12 +906,12 @@ public partial class Form1 : Form
         SetBusy(true);
         txtLog.Clear();
         SetProgress(0);
-        lblStatus.Text = "处理中…";
+        lblStatus.Text = L10n.T("处理中…");
         Task.Run(() =>
         {
             try { work(cts.Token); }
-            catch (OperationCanceledException) { Log("已取消压制"); }
-            catch (Exception ex) { BeginInvoke(new Action(() => Log("错误: " + ex.Message))); }
+            catch (OperationCanceledException) { Log(L10n.T("已取消压制")); }
+            catch (Exception ex) { BeginInvoke(new Action(() => Log(L10n.T("错误: ") + ex.Message))); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -874,7 +920,7 @@ public partial class Form1 : Form
                     packCts?.Dispose();
                     packCts = null;
                     SetBusy(false);
-                    if (lblStatus.Text == "处理中…") lblStatus.Text = "就绪";
+                    if (lblStatus.Text == L10n.T("处理中…")) lblStatus.Text = L10n.T("就绪");
                 }));
             }
         });
@@ -945,9 +991,9 @@ public partial class Form1 : Form
 
     private TabPage BuildLangTab()
     {
-        var page = new TabPage("语言 / 掩码");
+        var page = new TabPage(L10n.T("语言 / 掩码"));
         var layout = MakeGridLayout(out var head, out var bar);
-        head.Text = "「支持」勾选 = 写入 supported_languages 掩码；「新名字 / 新发行商」留空 = 沿用基础名 / 原值。";
+        head.Text = L10n.T("「支持」勾选 = 写入 supported_languages 掩码；「新名字 / 新发行商」留空 = 沿用基础名 / 原值。");
 
         dgvLangs = new BufferedGrid
         {
@@ -959,25 +1005,25 @@ public partial class Form1 : Form
             Margin = Padding.Empty,
         };
         StyleGrid(dgvLangs);
-        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "语言", ReadOnly = true, FillWeight = 70 });
-        dgvLangs.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = "支持", FillWeight = 45 });
-        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "当前名字", ReadOnly = true, FillWeight = 130 });
-        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "新名字", FillWeight = 130 });
-        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "当前发行商", ReadOnly = true, FillWeight = 110 });
-        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "新发行商", FillWeight = 110 });
+        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("语言"), ReadOnly = true, FillWeight = 70 });
+        dgvLangs.Columns.Add(new DataGridViewCheckBoxColumn { HeaderText = L10n.T("支持"), FillWeight = 45 });
+        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("当前名字"), ReadOnly = true, FillWeight = 130 });
+        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("新名字"), FillWeight = 130 });
+        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("当前发行商"), ReadOnly = true, FillWeight = 110 });
+        dgvLangs.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("新发行商"), FillWeight = 110 });
         dgvLangs.Columns[1].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
         dgvLangs.Columns[1].HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
         for (int i = 0; i < 16; i++)
             dgvLangs.Rows.Add(NupCore.LangNames[i], false, "", "", "", "");
         layout.Controls.Add(dgvLangs, 0, 1);
 
-        bar.Controls.Add(MakeButton("读取当前语言", 120, (s, e) => { if (currentResolved != null) LoadLangGrid(currentResolved); else Log("请先在「基础信息」页打开 NUP 文件或游戏文件夹"); }));
-        bar.Controls.Add(MakeButton("全部勾选", 90, (s, e) => SetAllLangChecks(true)));
-        bar.Controls.Add(MakeButton("全部取消", 90, (s, e) => SetAllLangChecks(false)));
-        bar.Controls.Add(MakeButton("补中日韩", 90, (s, e) => AddCjkLangs()));
+        bar.Controls.Add(MakeButton(L10n.T("读取当前语言"), 120, (s, e) => { if (currentResolved != null) LoadLangGrid(currentResolved); else Log(L10n.T("请先在「基础信息」页打开 NUP 文件或游戏文件夹")); }));
+        bar.Controls.Add(MakeButton(L10n.T("全部勾选"), 90, (s, e) => SetAllLangChecks(true)));
+        bar.Controls.Add(MakeButton(L10n.T("全部取消"), 90, (s, e) => SetAllLangChecks(false)));
+        bar.Controls.Add(MakeButton(L10n.T("补中日韩"), 90, (s, e) => AddCjkLangs()));
         // 长提示独占一行并允许自动换行，避免放进不换行的按钮行被右侧裁切
         layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        var langTip = MakeLabel("「支持」= 写入 supported_languages 掩码；勾选的语言必须有有效游戏名（填「新名字」或沿用「当前名字」，发行商可留空）；联网查询会自动勾选官方返回的语言位。想让 HOME 显示中文名：勾选 zh-CN(14)/zh-TW(13) 并填中文名。", true);
+        var langTip = MakeLabel(L10n.T("「支持」= 写入 supported_languages 掩码；勾选的语言必须有有效游戏名（填「新名字」或沿用「当前名字」，发行商可留空）；联网查询会自动勾选官方返回的语言位。想让 HOME 显示中文名：勾选 zh-CN(14)/zh-TW(13) 并填中文名。"), true);
         langTip.Dock = DockStyle.Fill;
         langTip.AutoSize = false;
         langTip.TextAlign = ContentAlignment.TopLeft;
@@ -990,9 +1036,9 @@ public partial class Form1 : Form
 
     private TabPage BuildFieldsTab()
     {
-        var page = new TabPage("高级 NACP 字段");
+        var page = new TabPage(L10n.T("高级 NACP 字段"));
         var layout = MakeGridLayout(out var head, out var bar);
-        head.Text = "「新值」留空 = 不改。数值：无前缀按十进制、带 0x 按十六进制，失焦自动转为 0x 显示；字符串按 UTF-8；分级为 32 字节十六进制（空格分隔）。";
+        head.Text = L10n.T("「新值」留空 = 不改。数值：无前缀按十进制、带 0x 按十六进制，失焦自动转为 0x 显示；字符串按 UTF-8；分级为 32 字节十六进制（空格分隔）。");
 
         dgvFields = new BufferedGrid
         {
@@ -1004,11 +1050,11 @@ public partial class Form1 : Form
             Margin = Padding.Empty,
         };
         StyleGrid(dgvFields);
-        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "字段", ReadOnly = true, FillWeight = 110 });
-        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "偏移", ReadOnly = true, FillWeight = 50 });
-        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "当前值", ReadOnly = true, FillWeight = 110 });
-        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "新值（留空不改）", FillWeight = 110 });
-        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = "说明", ReadOnly = true, FillWeight = 260 });
+        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("字段"), ReadOnly = true, FillWeight = 110 });
+        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("偏移"), ReadOnly = true, FillWeight = 50 });
+        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("当前值"), ReadOnly = true, FillWeight = 110 });
+        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("新值（留空不改）"), FillWeight = 110 });
+        dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("说明"), ReadOnly = true, FillWeight = 260 });
         foreach (var f in NupCore.NacpFields)
             dgvFields.Rows.Add(f.Key, "0x" + f.Offset.ToString("X4"), "", "", f.Label + " — " + f.Note);
         // 离开单元格前先校验新值，非法则阻止离开并明确提示
@@ -1022,7 +1068,7 @@ public partial class Form1 : Form
             if (err != null)
             {
                 e.Cancel = true;
-                MessageBox.Show(this, err, "NACP 字段值无效", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, err, L10n.T("NACP 字段值无效"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         };
         // 输入结束即把数值规范化为 0x 十六进制显示（无前缀按十进制解析）
@@ -1048,13 +1094,13 @@ public partial class Form1 : Form
         };
         layout.Controls.Add(dgvFields, 0, 1);
 
-        bar.Controls.Add(MakeButton("读取当前值", 120, (s, e) => { if (currentResolved != null) LoadFieldsGrid(currentResolved); else Log("请先在「基础信息」页打开 NUP 文件或游戏文件夹"); }));
-        bar.Controls.Add(MakeButton("清空所有新值", 130, (s, e) =>
+        bar.Controls.Add(MakeButton(L10n.T("读取当前值"), 120, (s, e) => { if (currentResolved != null) LoadFieldsGrid(currentResolved); else Log(L10n.T("请先在「基础信息」页打开 NUP 文件或游戏文件夹")); }));
+        bar.Controls.Add(MakeButton(L10n.T("清空所有新值"), 130, (s, e) =>
         {
             for (int i = 0; i < dgvFields.Rows.Count; i++) dgvFields.Rows[i].Cells[3].Value = "";
-            Log("已清空高级字段的新值");
+            Log(L10n.T("已清空高级字段的新值"));
         }));
-        var fieldTip = MakeLabel("字段定义来自项目实测文档 nacp.md；不确定的字段保持留空最安全。", true);
+        var fieldTip = MakeLabel(L10n.T("字段定义来自项目实测文档 nacp.md；不确定的字段保持留空最安全。"), true);
         fieldTip.Dock = DockStyle.None; fieldTip.Margin = new Padding(8, 6, 0, 0);
         bar.Controls.Add(fieldTip);
         page.Controls.Add(layout);
@@ -1063,13 +1109,13 @@ public partial class Form1 : Form
 
     private TabPage BuildContainerTab()
     {
-        var page = new TabPage("容器 / pkg 记录");
+        var page = new TabPage(L10n.T("容器 / pkg 记录"));
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        var warn = MakeLabel("⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\n" +
-                   "version 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\n" +
-                   "留空 = 不改。改 title_id/version/kind 后程序会自动重算容器 UUID。", true);
+        var warn = MakeLabel(L10n.T("⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\n") +
+                   L10n.T("version 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\n") +
+                   L10n.T("留空 = 不改。改 title_id/version/kind 后程序会自动重算容器 UUID。"), true);
         warn.ForeColor = Color.Firebrick;
         AddStack(stack, warn, 84);
         stack.RowStyles.Add(new RowStyle(SizeType.Absolute, RowH + 4));
@@ -1081,23 +1127,23 @@ public partial class Form1 : Form
         targetRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, LabelW));
         targetRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         targetRow.RowStyles.Add(new RowStyle(SizeType.Absolute, RowH));
-        targetRow.Controls.Add(new Label { Text = "写入目标:", Dock = DockStyle.Fill, AutoSize = false,
+        targetRow.Controls.Add(new Label { Text = L10n.T("写入目标:"), Dock = DockStyle.Fill, AutoSize = false,
             TextAlign = ContentAlignment.MiddleLeft, Font = Font, Margin = Padding.Empty }, 0, 0);
         cmbTargetPkg = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList,
             Font = Font, Margin = new Padding(0, 0, 6, 0) };
         cmbTargetPkg.SelectedIndexChanged += (s, e) =>
         {
             if (cmbTargetPkg.SelectedIndex >= 0)
-                Log("写入目标已切换: " + cmbTargetPkg.SelectedItem);
+                Log(L10n.T("写入目标已切换: ") + cmbTargetPkg.SelectedItem);
         };
         targetRow.Controls.Add(cmbTargetPkg, 1, 0);
         stack.Controls.Add(targetRow, 0, 1);
-        AddStack(stack, MakeRow("Title ID:", out txtTitleId, "0x…（16 位十六进制，留空不改）"), 36);
-        AddStack(stack, MakeRow("pkg 版本:", out txtPkgVersion, "0x…（如 0x1000C = 1.0.12）"), 36);
-        AddStack(stack, MakeRow("Kind:", out txtKind, "0=base 2=add-on（留空不改）"), 36);
-        AddStack(stack, MakeRow("Flags:", out txtFlags, "0x…（8 位十六进制，留空不改）"), 36);
+        AddStack(stack, MakeRow("Title ID:", out txtTitleId, L10n.T("0x…（16 位十六进制，留空不改）")), 36);
+        AddStack(stack, MakeRow(L10n.T("pkg 版本:"), out txtPkgVersion, L10n.T("0x…（如 0x1000C = 1.0.12）")), 36);
+        AddStack(stack, MakeRow("Kind:", out txtKind, L10n.T("0=base 2=add-on（留空不改）")), 36);
+        AddStack(stack, MakeRow("Flags:", out txtFlags, L10n.T("0x…（8 位十六进制，留空不改）")), 36);
         var btnBar = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, Margin = Padding.Empty };
-        btnBar.Controls.Add(MakeButton("读取当前值", 130, (s, e) => { if (currentStructure != null) LoadContainerFields(currentStructure); else Log("请先在「基础信息」页打开 NUP 文件或游戏文件夹"); }));
+        btnBar.Controls.Add(MakeButton(L10n.T("读取当前值"), 130, (s, e) => { if (currentStructure != null) LoadContainerFields(currentStructure); else Log(L10n.T("请先在「基础信息」页打开 NUP 文件或游戏文件夹")); }));
         AddStack(stack, btnBar, 40);
         return page;
     }
@@ -1105,15 +1151,15 @@ public partial class Form1 : Form
     // ==================== 游戏诊断与修复顶层页（只读体检 + 定点修复） ====================
     private TabPage BuildDiagnosticsTab()
     {
-        var page = new TabPage("游戏诊断与修复");
+        var page = new TabPage(L10n.T("游戏诊断与修复"));
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        AddStack(stack, MakeLabel("先诊断、再按结果点对应修复：容器 / TOC 位置 / S2E under / merged_romfs / NPDM 身份 / NSO 段头 / 版本一致性 / 语言掩码 / 可选全量 SHA-256 校验；所有修复先 dry-run 预览并另存新文件，原件不动。", true), 44);
-        AddStack(stack, MakeRow("NUP 文件:", out txtDiagNup, "选择要诊断的 nup 文件…",
-            MakeButton("浏览…", 82, (s, e) =>
+        AddStack(stack, MakeLabel(L10n.T("先诊断、再按结果点对应修复：容器 / TOC 位置 / S2E under / merged_romfs / NPDM 身份 / NSO 段头 / 版本一致性 / 语言掩码 / 可选全量 SHA-256 校验；所有修复先 dry-run 预览并另存新文件，原件保持不变。"), true), 44);
+        AddStack(stack, MakeRow(L10n.T("NUP 文件:"), out txtDiagNup, L10n.T("选择要诊断的 nup 文件…"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var dlg = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*", Title = "选择要诊断的 NUP 文件" };
+                using var dlg = new OpenFileDialog { Filter = L10n.T("NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*"), Title = L10n.T("选择要诊断的 NUP 文件") };
                 if (dlg.ShowDialog(this) == DialogResult.OK) SetDiagNup(dlg.FileName);
             })), RowH + 4);
         txtDiagNup.TextChanged += (s, e) =>
@@ -1158,13 +1204,13 @@ public partial class Form1 : Form
         diagRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         chkDiagFullSha = new CheckBox
         {
-            Text = "全量 SHA-256 校验（逐文件核对实际数据与记录摘要；大包需数分钟，默认不勾选）",
+            Text = L10n.T("全量 SHA-256 校验（逐文件核对实际数据与记录摘要；大包需数分钟，默认不勾选）"),
             AutoSize = true, Checked = false, Margin = new Padding(0, 0, 14, 0),
         };
         var diagBar = NewBar(false);
-        btnDiagRun = MakeButton("开始诊断", 130, (s, e) => RunDiagnostics());
+        btnDiagRun = MakeButton(L10n.T("开始诊断"), 130, (s, e) => RunDiagnostics());
         btnDiagRun.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
-        btnDiagCancel = MakeButton("取消诊断", 96, (s, e) => diagCts?.Cancel());
+        btnDiagCancel = MakeButton(L10n.T("取消诊断"), 96, (s, e) => diagCts?.Cancel());
         diagBar.Controls.Add(btnDiagRun);
         diagBar.Controls.Add(btnDiagCancel);
         diagRow.Controls.Add(chkDiagFullSha, 0, 0);
@@ -1174,13 +1220,13 @@ public partial class Form1 : Form
 
         // 修复操作行一排 5 个按钮、不换行：WrapContents=false 避免 AutoSize 列测量时被折成两行裁切
         var fixBar = NewBar(false);
-        btnDiagToc = MakeButton("TOC 前置修复（另存新文件）", 180, (s, e) => RunDiagTocRelocate());
-        btnDiagFix = MakeButton("修复 S2E under 命名空间", 170, (s, e) => FixS2eUnder());
-        btnDiagFixVersion = MakeButton("修复 HOME 版本 0.0.0", 155, (s, e) =>
+        btnDiagToc = MakeButton(L10n.T("TOC 前置修复（另存新文件）"), 180, (s, e) => RunDiagTocRelocate());
+        btnDiagFix = MakeButton(L10n.T("修复 S2E under 命名空间"), 170, (s, e) => FixS2eUnder());
+        btnDiagFixVersion = MakeButton(L10n.T("修复 HOME 版本 0.0.0"), 155, (s, e) =>
             RunSurgicalRepair(SurgicalKind.FixVersionZero, null, null, "_verfix.nup", false));
-        btnDiagFixStartup = MakeButton("修复启动时选用户", 135, (s, e) =>
+        btnDiagFixStartup = MakeButton(L10n.T("修复启动时选用户"), 135, (s, e) =>
             RunSurgicalRepair(SurgicalKind.FixStartupUser, null, null, "_userfix.nup", false));
-        btnDiagFixChinese = MakeButton("安全补中文语言位", 135, (s, e) =>
+        btnDiagFixChinese = MakeButton(L10n.T("安全补中文语言位"), 135, (s, e) =>
             RunSurgicalRepair(SurgicalKind.AddChineseLangBits, null, null, "_langfix.nup", false));
         fixBar.Controls.Add(btnDiagToc);
         fixBar.Controls.Add(btnDiagFix);
@@ -1198,20 +1244,22 @@ public partial class Form1 : Form
         var nacpBar = NewBar(false);
         txtDiagSaveMiB = NumBox(64, NupSurgicalFix.DefaultSaveMiB.ToString());
         txtDiagCacheMiB = NumBox(64, NupSurgicalFix.DefaultCacheMiB.ToString());
-        nacpBar.Controls.Add(SmallLabel("NACP 补齐:  存档"));
+        nacpBar.Controls.Add(SmallLabel(L10n.T("NACP 补齐:  存档")));
         nacpBar.Controls.Add(txtDiagSaveMiB);
-        nacpBar.Controls.Add(SmallLabel("MiB    ｜    缓存"));
+        nacpBar.Controls.Add(SmallLabel(L10n.T("MiB    ｜    缓存")));
         nacpBar.Controls.Add(txtDiagCacheMiB);
         nacpBar.Controls.Add(SmallLabel("MiB"));
-        btnDiagFixNacp = MakeButton("完全补齐 NACP", 145, (s, e) =>
+        btnDiagFixNacp = MakeButton(L10n.T("完全补齐 NACP"), 145, (s, e) =>
             RunSurgicalRepair(SurgicalKind.FixNacp, null, null, "_nacpfix.nup", false));
         nacpBar.Controls.Add(btnDiagFixNacp);
+        nacpTip = new ToolTip { AutoPopDelay = 15000, InitialDelay = 200, ReshowDelay = 100, ShowAlways = true };
+        ApplyTips();
         txtDiagSaveMiB.TextChanged += (s, e) => UpdateModeUi();
         txtDiagCacheMiB.TextChanged += (s, e) => UpdateModeUi();
         AddStack(stack, CenteredBar(nacpBar), RowH + 8);
 
         // 文件级定点替换：用坏文件列表或任意内部路径作目标，用同 title 旧版本 .nup / 本地完好文件作 donor
-        AddStack(stack, MakeLabel("定点替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；donor 可为同 title 旧版本 .nup 或本地完好文件。", true), 22);
+        AddStack(stack, MakeLabel(L10n.T("定点替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；donor 可为同 title 旧版本 .nup 或本地完好文件。"), true), 22);
         var rowTarget = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty, Padding = Padding.Empty,
@@ -1225,9 +1273,9 @@ public partial class Form1 : Form
             Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDown, Font = Font,
             Margin = new Padding(0, 0, 6, 0),
         };
-        btnDiagReplacePreview = MakeButton("预览定点替换计划", 150, (s, e) =>
+        btnDiagReplacePreview = MakeButton(L10n.T("预览定点替换计划"), 150, (s, e) =>
             RunSurgicalRepair(SurgicalKind.ReplaceFile, cmbDiagTarget.Text, txtDiagDonor.Text.Trim(), "_pakfix.nup", true));
-        rowTarget.Controls.Add(MakeLabel("替换目标:", false), 0, 0);
+        rowTarget.Controls.Add(MakeLabel(L10n.T("替换目标:"), false), 0, 0);
         rowTarget.Controls.Add(cmbDiagTarget, 1, 0);
         rowTarget.Controls.Add(btnDiagReplacePreview, 2, 0);
         AddStack(stack, rowTarget, RowH + 4);
@@ -1242,31 +1290,32 @@ public partial class Form1 : Form
         rowDonor.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         rowDonor.RowStyles.Add(new RowStyle(SizeType.Absolute, RowH));
         txtDiagDonor = new TextBox { Dock = DockStyle.Fill, Font = Font, Margin = new Padding(0, 0, 6, 0) };
-        btnDiagDonorBrowse = MakeButton("浏览…", 82, (s, e) =>
+        btnDiagDonorBrowse = MakeButton(L10n.T("浏览…"), 82, (s, e) =>
         {
-            using var dlg = new OpenFileDialog { Filter = "donor 文件 (*.nup;*.*)|*.nup;*.*", Title = "选择完好 donor（.nup 或单个文件）" };
+            using var dlg = new OpenFileDialog { Filter = L10n.T("donor 文件 (*.nup;*.*)|*.nup;*.*"), Title = L10n.T("选择完好 donor（.nup 或单个文件）") };
             if (dlg.ShowDialog(this) == DialogResult.OK) txtDiagDonor.Text = dlg.FileName;
         });
-        btnDiagReplaceRun = MakeButton("执行定点替换", 130, (s, e) =>
+        btnDiagReplaceRun = MakeButton(L10n.T("执行定点替换"), 130, (s, e) =>
             RunSurgicalRepair(SurgicalKind.ReplaceFile, cmbDiagTarget.Text, txtDiagDonor.Text.Trim(), "_pakfix.nup", false, lastSurgicalPlan));
-        rowDonor.Controls.Add(MakeLabel("donor 文件:", false), 0, 0);
+        rowDonor.Controls.Add(MakeLabel(L10n.T("donor 文件:"), false), 0, 0);
         rowDonor.Controls.Add(txtDiagDonor, 1, 0);
         rowDonor.Controls.Add(btnDiagDonorBrowse, 2, 0);
         rowDonor.Controls.Add(btnDiagReplaceRun, 3, 0);
         AddStack(stack, rowDonor, RowH + 8);
 
-        // 诊断报告区占满剩余高度（黑底只读）
+        // 诊断报告区占满剩余高度（黑底只读；FAIL 红 / WARN 橘黄，参考重组报告风格）
         var reportPanel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 4) };
-        txtDiagReport = new TextBox
+        txtDiagReport = new RichTextBox
         {
             Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-            ScrollBars = System.Windows.Forms.ScrollBars.Vertical, WordWrap = true,
+            ScrollBars = System.Windows.Forms.RichTextBoxScrollBars.Vertical, WordWrap = true,
+            HideSelection = true,
             Font = new Font("Consolas", 9),
             BackColor = Color.FromArgb(30, 30, 30), ForeColor = Color.FromArgb(220, 220, 220),
         };
         diagProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         diagStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true, Text = "就绪" };
+            AutoEllipsis = true, Text = L10n.T("就绪") };
         reportPanel.Controls.Add(txtDiagReport);
         reportPanel.Controls.Add(diagProgress);
         reportPanel.Controls.Add(diagStatus);
@@ -1281,15 +1330,15 @@ public partial class Form1 : Form
 
     private TabPage BuildHomeOrderTab()
     {
-        var page = new TabPage("游戏文件重组");
+        var page = new TabPage(L10n.T("游戏文件重组"));
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        AddStack(stack, MakeLabel("打开 NUP 后自动判断文件结构并估算重组增容（只读，不读游戏内容）。若 SeedSwap 安装时会走回退路线，建议先在 PC 上重组以省下 Switch 2 主机上的双倍空间；若 TOC 位于文件尾部导致流式安装失败，请到「游戏诊断与修复」页执行「TOC 前置修复」。原件始终只读。", true), 30);
-        AddStack(stack, MakeRow("NUP 文件:", out txtOrderNup, "选择要检查 / 重组的 nup 文件…",
-            MakeButton("浏览…", 82, (s, e) =>
+        AddStack(stack, MakeLabel(L10n.T("打开 NUP 后自动判断文件结构并估算重组增容（只读，不读游戏内容）。若 SeedSwap 安装时会走回退路线，建议先在 PC 上重组以省下 Switch 2 主机上的双倍空间；若 TOC 位于文件尾部，头部空间足够时可到「游戏诊断与修复」页执行轻量「TOC 前置修复」，空间不足时直接在本页重组即可将 TOC 前置到 0x80。原件始终只读。"), true), 30);
+        AddStack(stack, MakeRow(L10n.T("NUP 文件:"), out txtOrderNup, L10n.T("选择要检查 / 重组的 nup 文件…"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var dlg = new OpenFileDialog { Filter = "NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*", Title = "选择要检查的 NUP 文件" };
+                using var dlg = new OpenFileDialog { Filter = L10n.T("NUP 文件 (*.nup)|*.nup|所有文件 (*.*)|*.*"), Title = L10n.T("选择要检查的 NUP 文件") };
                 if (dlg.ShowDialog(this) == DialogResult.OK) SetOrderNup(dlg.FileName);
             })), RowH + 4);
         txtOrderNup.TextChanged += (s, e) =>
@@ -1300,12 +1349,12 @@ public partial class Form1 : Form
             UpdateModeUi();
             string p = txtOrderNup.Text?.Trim();
             if (!string.IsNullOrEmpty(p) && File.Exists(p)) RunOrderEstimate();
-            else if (txtOrderReport != null) { txtOrderReport.Clear(); SetOrderProgress(0, "就绪：选择 NUP 后自动分析"); }
+            else if (txtOrderReport != null) { txtOrderReport.Clear(); SetOrderProgress(0, L10n.T("就绪：选择 NUP 后自动分析")); }
         };
-        AddStack(stack, MakeRow("输出路径:", out txtOrderOut, "自动: <NUP 文件名>_reordered.nup",
-            MakeButton("浏览…", 82, (s, e) =>
+        AddStack(stack, MakeRow(L10n.T("输出路径:"), out txtOrderOut, L10n.T("自动: <NUP 文件名>_reordered.nup"),
+            MakeButton(L10n.T("浏览…"), 82, (s, e) =>
             {
-                using var dlg = new SaveFileDialog { Filter = "NUP 文件 (*.nup)|*.nup", Title = "选择重组输出路径", FileName = Path.GetFileName(txtOrderOut.Text) };
+                using var dlg = new SaveFileDialog { Filter = L10n.T("NUP 文件 (*.nup)|*.nup"), Title = L10n.T("选择重组输出路径"), FileName = Path.GetFileName(txtOrderOut.Text) };
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
                     txtOrderOut.Text = dlg.FileName;
@@ -1328,9 +1377,9 @@ public partial class Form1 : Form
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty,
         };
-        btnOrderRun = MakeButton("重组并复验（另存新文件）", 190, (s, e) => RunOrderReorder());
+        btnOrderRun = MakeButton(L10n.T("重组并复验（另存新文件）"), 190, (s, e) => RunOrderReorder());
         btnOrderRun.Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
-        btnOrderCancel = MakeButton("取消", 72, (s, e) => orderCts?.Cancel());
+        btnOrderCancel = MakeButton(L10n.T("取消"), 72, (s, e) => orderCts?.Cancel());
         actionBar.Controls.Add(btnOrderRun);
         actionBar.Controls.Add(btnOrderCancel);
         bar.Controls.Add(actionBar, 1, 0);
@@ -1347,7 +1396,7 @@ public partial class Form1 : Form
         };
         orderProgress = new ProgressBar { Dock = DockStyle.Bottom, Height = 18, Style = ProgressBarStyle.Continuous };
         orderStatus = new Label { Dock = DockStyle.Bottom, Height = 22, TextAlign = ContentAlignment.MiddleLeft,
-            AutoEllipsis = true, Text = "就绪" };
+            AutoEllipsis = true, Text = L10n.T("就绪") };
         reportPanel.Controls.Add(txtOrderReport);
         reportPanel.Controls.Add(orderProgress);
         reportPanel.Controls.Add(orderStatus);
@@ -1433,15 +1482,16 @@ public partial class Form1 : Form
         }
         else
         {
-            if (line.StartsWith("══ 开始重组写入", StringComparison.Ordinal) ||
+            if (line.StartsWith(L10n.T("══ 开始重组写入"), StringComparison.Ordinal) ||
                 (orderInConclusion && line.StartsWith("────", StringComparison.Ordinal)))
                 orderInConclusion = false;
-            if (line.Contains("【结论】"))
+            if (line.Contains(L10n.T("【结论】")))
             {
                 orderInConclusion = true;
-                orderConclusionWarn = line.Contains("建议进行");
+                // 只有「不需要文件重组」属于无需用户关注的绿色结论；其余建议处理情形一律橘色醒目显示。
+                orderConclusionWarn = !line.Contains(L10n.T("不需要文件重组"));
             }
-            bool head = line.Contains("【结论】");
+            bool head = line.Contains(L10n.T("【结论】"));
             Color fg = orderConclusionWarn ? (head ? OrderWarnFg : OrderWarnBodyFg) : (head ? OrderOkFg : OrderOkBodyFg);
             Color bg = orderInConclusion ? (orderConclusionWarn ? OrderWarnBg : OrderOkBg) : OrderNormalBg;
             SetOrderStyle(orderInConclusion ? fg : OrderNormalFg, bg, head ? OrderConclusionFont : txtOrderReport.Font);
@@ -1452,14 +1502,15 @@ public partial class Form1 : Form
         txtOrderReport.ScrollToCaret();
     }
 
-    private void SetOrderProgress(int pct, string msg = null)
+    private void SetOrderProgress(int pct, string msg = null, bool? warnOverride = null)
     {
         if (orderProgress == null) return;
-        if (orderProgress.InvokeRequired) { BeginInvoke(new Action<int, string>(SetOrderProgress), pct, msg); return; }
+        if (orderProgress.InvokeRequired) { BeginInvoke(new Action<int, string, bool?>(SetOrderProgress), pct, msg, warnOverride); return; }
         orderProgress.Value = Math.Max(0, Math.Min(100, pct));
         if (!string.IsNullOrEmpty(msg)) orderStatus.Text = msg.Length > 110 ? msg.Substring(0, 110) + "…" : msg;
-        bool warn = msg != null && (msg.StartsWith("建议进行游戏文件重组", StringComparison.Ordinal) || msg.Contains("建议 TOC 前置"));
-        bool ok = msg != null && msg.StartsWith("不需要文件重组", StringComparison.Ordinal);
+        // 建议用户处理时橘色加粗，无需关注时绿色；由估算结果显式传入，避免依赖文案前缀漏判新增建议类型或英文界面。
+        bool warn = warnOverride ?? (msg != null && (msg.StartsWith(L10n.T("建议进行游戏文件重组"), StringComparison.Ordinal) || msg.Contains(L10n.T("建议 TOC 前置"))));
+        bool ok = warnOverride == false && msg != null && msg.StartsWith(L10n.T("不需要文件重组"), StringComparison.Ordinal);
         orderStatus.ForeColor = warn ? Color.FromArgb(165, 78, 0) : ok ? Color.FromArgb(0, 118, 54) : SystemColors.ControlText;
         if (orderStatusNormalFont == null) { orderStatusNormalFont = orderStatus.Font; orderStatusBoldFont = new Font(orderStatus.Font, FontStyle.Bold); }
         orderStatus.Font = warn || ok ? orderStatusBoldFont : orderStatusNormalFont;
@@ -1476,7 +1527,8 @@ public partial class Form1 : Form
         SetBusy(true);
         txtOrderReport.Clear();
         orderInConclusion = false;
-        SetOrderProgress(0, "正在判断文件结构并估算增容（只读，不读游戏内容）…");
+        orderConclusionWarn = false;
+        SetOrderProgress(0, L10n.T("正在判断文件结构并估算增容（只读，不读游戏内容）…"));
         var token = orderCts.Token;
         Task.Run(() =>
         {
@@ -1487,20 +1539,21 @@ public partial class Form1 : Form
                 {
                     lastOrderEstimate = est;
                     foreach (var l in est.Lines) AppendOrder(l);
-                    SetOrderProgress(100, est.AdviceShort + (est.NeedsReorder
-                        ? "：预计增量 " + est.Delta.ToString("+#,##0;-#,##0;0") + " B"
-                        : est.CanRelocateToc ? "" : "，SeedSwap 可直接安装"));
+                    SetOrderProgress(100, est.AdviceShort + (est.NeedsReorder || est.NeedTocStandardize
+                        ? L10n.T("：预计增量 ") + est.Delta.ToString("+#,##0;-#,##0;0") + " B"
+                        : est.CanRelocateToc ? "" : L10n.T("，SeedSwap 可直接安装")),
+                        est.NeedsReorder || est.NeedTocStandardize);
                     SuggestOrderOutput();
                     UpdateModeUi();
                 }));
             }
             catch (OperationCanceledException)
             {
-                BeginInvoke(new Action(() => { AppendOrder("已取消"); SetOrderProgress(0, "已取消"); }));
+                BeginInvoke(new Action(() => { AppendOrder(L10n.T("已取消")); SetOrderProgress(0, L10n.T("已取消")); }));
             }
             catch (Exception ex)
             {
-                BeginInvoke(new Action(() => { AppendOrder("分析失败: " + ex.Message); SetOrderProgress(0, "分析失败"); }));
+                BeginInvoke(new Action(() => { AppendOrder(L10n.T("分析失败: ") + ex.Message); SetOrderProgress(0, L10n.T("分析失败")); }));
             }
             finally { BeginInvoke(new Action(() => { busy = false; orderCts = null; SetBusy(false); UpdateModeUi(); })); }
         }, token);
@@ -1511,37 +1564,42 @@ public partial class Form1 : Form
         string src = txtOrderNup?.Text?.Trim();
         string dst = txtOrderOut?.Text?.Trim();
         if (string.IsNullOrEmpty(src) || !File.Exists(src))
-        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请先选择有效的 NUP 文件"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         if (string.IsNullOrEmpty(dst))
-        { MessageBox.Show(this, "请指定输出路径", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请指定输出路径"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
-        { MessageBox.Show(this, "输出路径不能与源文件相同；重组只输出新文件，原件不动。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        { MessageBox.Show(this, L10n.T("输出路径不能与源文件相同；重组只输出新文件，原件保持不变。"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         if (busy) return;
         var est = lastOrderEstimate;
         if (est == null || est.SourcePath != Path.GetFullPath(src))
         {
-            MessageBox.Show(this, "请等待自动分析完成后再重组。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, L10n.T("请等待自动分析完成后再重组。"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (!est.NeedsReorder)
-        { MessageBox.Show(this, "不需要文件重组：SeedSwap 安装该游戏时不会走回退路线。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        if (!est.NeedsReorder && !est.NeedTocStandardize)
+        { MessageBox.Show(this, L10n.T("不需要文件重组：SeedSwap 安装该游戏时不会走回退路线，TOC 也在标准位置。"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         if (!est.Monotonic)
-        { MessageBox.Show(this, "重组后结构预检未通过，拒绝写入。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+        { MessageBox.Show(this, L10n.T("重组后结构预检未通过，拒绝写入。"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
         if (File.Exists(dst))
-        { MessageBox.Show(this, "输出文件已存在，请先换一个路径（不会覆盖已有文件）。", "游戏文件重组", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        string msg = $"即将重组并另存为新文件：\r\n{dst}\r\n\r\n" +
-            $"当前: {est.SourceSize / 1e9:F2} GB → 预计: {est.EstimatedNewSize / 1e9:F2} GB（增量 {est.Delta:+#,##0;-#,##0;0} B）\r\n" +
-            $"跨 title 共享展开: {est.SharedDiffExtents:N0} 个 extent\r\n\r\n原件全程只读；完成后会全量复验 SHA-256 与 meta TLV。继续？";
-        if (MessageBox.Show(this, msg, "确认游戏文件重组", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        { MessageBox.Show(this, L10n.T("输出文件已存在，请先换一个路径（不会覆盖已有文件）。"), L10n.T("游戏文件重组"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        string msg = L10n.T("即将重组并另存为新文件：\r\n{0}\r\n\r\n", (dst)) +
+            L10n.T("当前: {0} GB → 预计: {1} GB（增量 {2} B）\r\n", L10n.Fmt((est.SourceSize / 1e9), "F2"), L10n.Fmt((est.EstimatedNewSize / 1e9), "F2"), L10n.Fmt((est.Delta), "+#,##0;-#,##0;0")) +
+            L10n.T("跨 title 共享展开: {0} 个 extent\r\n", L10n.Fmt((est.SharedDiffExtents), "N0")) +
+            (est.NeedTocStandardize && !est.NeedsReorder
+                ? L10n.T("本次重组将把非标准位置 TOC 前置到 0x80，消除 MTP 流式安装失败；payload 内容不修改。\r\n")
+                : "") +
+            L10n.T("\r\n原件全程只读；完成后会全量复验 SHA-256 与 meta TLV。继续？");
+        if (MessageBox.Show(this, msg, L10n.T("确认游戏文件重组"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         busy = true;
         orderCts = new CancellationTokenSource();
         SetBusy(true);
         txtOrderReport.Clear();
         orderInConclusion = false;
+        orderConclusionWarn = false;
         foreach (var l in est.Lines) AppendOrder(l);
-        AppendOrder("══ 开始重组写入 ══");
-        SetOrderProgress(0, "写入新文件…");
+        AppendOrder(L10n.T("══ 开始重组写入 ══"));
+        SetOrderProgress(0, L10n.T("写入新文件…"));
         var token = orderCts.Token;
         Task.Run(() =>
         {
@@ -1552,17 +1610,17 @@ public partial class Form1 : Form
                     new Progress<int>(p => SetOrderProgress(p)), token);
                 BeginInvoke(new Action(() =>
                 {
-                    AppendOrder("OK — 已完成并复验通过：" + dst);
-                    SetOrderProgress(100, "完成：" + dst);
+                    AppendOrder(L10n.T("OK — 已完成并复验通过：") + dst);
+                    SetOrderProgress(100, L10n.T("完成：") + dst);
                 }));
             }
             catch (OperationCanceledException)
             {
-                BeginInvoke(new Action(() => { AppendOrder("已取消，临时文件已清理"); SetOrderProgress(0, "已取消"); }));
+                BeginInvoke(new Action(() => { AppendOrder(L10n.T("已取消，临时文件已清理")); SetOrderProgress(0, L10n.T("已取消")); }));
             }
             catch (Exception ex)
             {
-                BeginInvoke(new Action(() => { AppendOrder("重组失败: " + ex.Message); SetOrderProgress(0, "重组失败"); }));
+                BeginInvoke(new Action(() => { AppendOrder(L10n.T("重组失败: ") + ex.Message); SetOrderProgress(0, L10n.T("重组失败")); }));
             }
             finally { BeginInvoke(new Action(() => { busy = false; orderCts = null; SetBusy(false); UpdateModeUi(); })); }
         }, token);
@@ -1579,12 +1637,117 @@ public partial class Form1 : Form
         UpdateModeUi();
     }
 
+    private static readonly Color DiagFailFg = Color.FromArgb(255, 105, 105);
+    private static readonly Color DiagFailBodyFg = Color.FromArgb(255, 195, 195);
+    private static readonly Color DiagFailBg = Color.FromArgb(64, 24, 24);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern int SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+    private static readonly Font DiagConclusionFont = new Font("Consolas", 9, FontStyle.Bold);
+
+    private void SetDiagLineStyle(Color fg, Color bg, Font font = null)
+    {
+        txtDiagReport.SelectionStart = txtDiagReport.TextLength;
+        txtDiagReport.SelectionLength = 0;
+        txtDiagReport.SelectionColor = fg;
+        txtDiagReport.SelectionBackColor = bg;
+        txtDiagReport.SelectionFont = font ?? txtDiagReport.Font;
+        txtDiagReport.SelectionIndent = 0;
+        txtDiagReport.SelectionHangingIndent = 0;
+    }
+
+    // 诊断报告按行着色：FAIL 红 / WARN 橘黄（与文件重组报告同一色系），详情行继承所属级别；
+    // 「── 结论 ──」段主行按健康度三分并加粗醒目：无故障绿、非故障警告橘、影响运行的错误红。
+    // WM_SETREDRAW 抑制逐行选区重绘，避免 RichTextBox 蓝条晃动，写完不留选区、光标停在末尾。
+    private void AppendDiagColored(string text)
+    {
+        if (txtDiagReport == null) return;
+        if (txtDiagReport.InvokeRequired) { BeginInvoke(new Action<string>(AppendDiagColored), text); return; }
+        if (string.IsNullOrEmpty(text)) return;
+        var parts = text.Replace("\r\n", "\n").Split('\n');
+        int level = 0; // 0=普通 1=WARN 2=FAIL
+        bool inConclusion = false;
+        int conclusionTone = 0; // 0=未定 1=绿(OK) 2=橘(仅非故障提示) 3=红(有故障)
+        bool wroteAny = txtDiagReport.TextLength > 0, prevBlank = false;
+        SendMessage(txtDiagReport.Handle, 0x000B, 0, 0); // WM_SETREDRAW off
+        try
+        {
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string raw = parts[i];
+                string line = raw.TrimStart(' ');
+                if (line.Length == 0)
+                {
+                    if (i < parts.Length - 1 && !prevBlank && wroteAny)
+                    {
+                        SetDiagLineStyle(OrderNormalFg, OrderNormalBg);
+                        txtDiagReport.AppendText("\r\n");
+                        prevBlank = true;
+                    }
+                    continue;
+                }
+                if (line.StartsWith("══", StringComparison.Ordinal))
+                {
+                    inConclusion = false; conclusionTone = 0; level = 0;
+                }
+                else if (line.StartsWith(L10n.T("── 结论"), StringComparison.Ordinal))
+                {
+                    inConclusion = true; conclusionTone = 0; level = 0;
+                }
+                else if (line.StartsWith("──", StringComparison.Ordinal))
+                {
+                    inConclusion = false; conclusionTone = 0; level = 0;
+                }
+                else if (line.Contains("[✗ FAIL]") || line.StartsWith(L10n.T("错误:"), StringComparison.Ordinal) ||
+                    line.StartsWith(L10n.T("修复失败:"), StringComparison.Ordinal) || line.StartsWith(L10n.T("定点修复失败:"), StringComparison.Ordinal))
+                    level = 2;
+                else if (line.Contains("[! WARN]")) level = 1;
+                else if (line.Contains("[✓ PASS]") || line.Contains("[· INFO]")) level = 0;
+
+                bool isConclusionHead = inConclusion &&
+                    (line.Contains("[✓ PASS]") || line.Contains("[· INFO]") || line.Contains("[! WARN]") || line.Contains("[✗ FAIL]"));
+                if (isConclusionHead && conclusionTone == 0)
+                {
+                    if (line.Contains("[✓ PASS]")) conclusionTone = 1;
+                    else if (line.Contains("[· INFO]")) conclusionTone = 2;
+                    else conclusionTone = 3;
+                }
+
+                Color fg = OrderNormalFg, bg = OrderNormalBg;
+                Font font = txtDiagReport.Font;
+                if (level == 2) { fg = raw.StartsWith("  ") ? DiagFailFg : DiagFailBodyFg; bg = DiagFailBg; }
+                else if (level == 1) { fg = raw.StartsWith("  ") ? OrderWarnFg : OrderWarnBodyFg; bg = OrderWarnBg; }
+                if (inConclusion && conclusionTone > 0)
+                {
+                    if (conclusionTone == 1) { fg = isConclusionHead ? OrderOkFg : OrderOkBodyFg; bg = OrderOkBg; }
+                    else if (conclusionTone == 2) { fg = isConclusionHead ? OrderWarnFg : OrderWarnBodyFg; bg = OrderWarnBg; }
+                    else { fg = isConclusionHead ? DiagFailFg : DiagFailBodyFg; bg = DiagFailBg; }
+                    if (isConclusionHead) font = DiagConclusionFont;
+                }
+                // 结论中的「本页有可用修复」提示行用橘色醒目显示，且不改变后续行的继承级别
+                if (line.StartsWith("▶", StringComparison.Ordinal)) { fg = OrderWarnFg; bg = OrderWarnBg; font = txtDiagReport.Font; }
+                SetDiagLineStyle(fg, bg, font);
+                txtDiagReport.AppendText(line + "\r\n");
+                wroteAny = true;
+                prevBlank = false;
+            }
+            SetDiagLineStyle(OrderNormalFg, OrderNormalBg);
+            txtDiagReport.SelectionStart = txtDiagReport.TextLength;
+            txtDiagReport.SelectionLength = 0;
+        }
+        finally
+        {
+            SendMessage(txtDiagReport.Handle, 0x000B, 1, 0); // WM_SETREDRAW on
+            txtDiagReport.Invalidate();
+        }
+        txtDiagReport.ScrollToCaret();
+    }
+
     private void AppendDiag(string line)
     {
         if (txtDiagReport.InvokeRequired) { BeginInvoke(new Action<string>(AppendDiag), line); return; }
-        AppendWrapped(txtDiagReport, line + "\r\n");
-        txtDiagReport.SelectionStart = txtDiagReport.Text.Length;
-        txtDiagReport.ScrollToCaret();
+        AppendDiagColored(line + "\r\n");
     }
 
     private void SetDiagProgress(int pct, string msg = null)
@@ -1598,7 +1761,7 @@ public partial class Form1 : Form
     {
         string path = txtDiagNup?.Text?.Trim();
         if (string.IsNullOrEmpty(path) || !File.Exists(path))
-        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "游戏诊断与修复", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请先选择有效的 NUP 文件"), L10n.T("游戏诊断与修复"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         if (busy) return;
         busy = true;
         lastDiagReport = null;
@@ -1609,7 +1772,7 @@ public partial class Form1 : Form
         bool fullSha = chkDiagFullSha != null && chkDiagFullSha.Checked;
         SetBusy(true);
         txtDiagReport.Clear();
-        SetDiagProgress(0, fullSha ? "诊断中（全量 SHA-256 校验）…" : "诊断中…");
+        SetDiagProgress(0, fullSha ? L10n.T("诊断中（全量 SHA-256 校验）…") : L10n.T("诊断中…"));
         Task.Run(() =>
         {
             try
@@ -1631,7 +1794,7 @@ public partial class Form1 : Form
                         if (report.BadFileIndices.Count > 0)
                             foreach (int idx in report.BadFileIndices)
                                 cmbDiagTarget.Items.Add("#" + idx + " " +
-                                    (idx < report.FileNames.Count ? report.FileNames[idx] : "(未知)"));
+                                    (idx < report.FileNames.Count ? report.FileNames[idx] : L10n.T("(未知)")));
                         else
                             foreach (int idx in Enumerable.Range(0, Math.Min(300, report.FileNames.Count)))
                                 cmbDiagTarget.Items.Add("#" + idx + " " + report.FileNames[idx]);
@@ -1639,21 +1802,19 @@ public partial class Form1 : Form
                             cmbDiagTarget.SelectedIndex = 0;
                     }
                     txtDiagReport.Clear();
-                    AppendWrapped(txtDiagReport, string.Join("\r\n", report.Lines) + "\r\n");
-                    // 完成后光标停在报告末尾并滚动到结论段，避免用户还要手动滚到底部查看结果
-                    txtDiagReport.SelectionStart = txtDiagReport.TextLength;
-                    txtDiagReport.ScrollToCaret();
-                    diagStatus.Text = $"诊断完成：{report.FailCount} 项 FAIL / {report.WarnCount} 项 WARN" +
-                        (report.CanFixS2eUnder ? "（可修复 S2E under 命名空间）" : "") +
-                        (tocPlan != null && tocPlan.CanRelocate ? "（可 TOC 前置修复）" : "") +
-                        (report.NeedNacpFix ? "（可完全补齐 NACP）" : "") +
-                        (report.BadFileIndices.Count > 0 ? $"（{report.BadFileIndices.Count} 个文件摘要异常，可定点替换）" : "");
+                    // 按行着色输出（FAIL 红 / WARN 橘黄），完成后光标停在报告末尾并滚到底部结论段
+                    AppendDiagColored(string.Join("\r\n", report.Lines) + "\r\n");
+                    diagStatus.Text = L10n.T("诊断完成：{0} 项 FAIL / {1} 项 WARN", (report.FailCount), (report.WarnCount)) +
+                        (report.CanFixS2eUnder ? L10n.T("（可修复 S2E under 命名空间）") : "") +
+                        (tocPlan != null && tocPlan.CanRelocate ? L10n.T("（可 TOC 前置修复）") : "") +
+                        (report.NeedNacpFix ? L10n.T("（可完全补齐 NACP）") : "") +
+                        (report.BadFileIndices.Count > 0 ? L10n.T("（{0} 个文件摘要异常，可定点替换）", (report.BadFileIndices.Count)) : "");
                     SetDiagProgress(100);
                     UpdateModeUi();
                 }));
             }
-            catch (OperationCanceledException) { AppendDiag("已取消诊断"); }
-            catch (Exception ex) { AppendDiag("错误: " + ex.Message); }
+            catch (OperationCanceledException) { AppendDiag(L10n.T("已取消诊断")); }
+            catch (Exception ex) { AppendDiag(L10n.T("错误: ") + ex.Message); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -1662,7 +1823,7 @@ public partial class Form1 : Form
                     diagCts?.Dispose();
                     diagCts = null;
                     SetBusy(false);
-                    if (diagStatus.Text == "诊断中…") diagStatus.Text = "就绪";
+                    if (diagStatus.Text == L10n.T("诊断中…")) diagStatus.Text = L10n.T("就绪");
                 }));
             }
         });
@@ -1677,22 +1838,22 @@ public partial class Form1 : Form
             Path.GetFileNameWithoutExtension(src) + "_s2efix.nup");
         if (File.Exists(dst))
         {
-            MessageBox.Show(this, "默认修复输出已存在，请移走旧文件后再试：\n" + dst,
-                "游戏诊断与修复", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L10n.T("默认修复输出已存在，请移走旧文件后再试：\n") + dst,
+                L10n.T("游戏诊断与修复"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         string msg =
-            $"将 pkg{rep.S2eUnderFixPkg} 的 Title ID 从 0x{rep.S2eUnderCurrentId:X16} 改为 0x{rep.S2eUnderExpectedId:X16}，\n" +
-            $"输出新文件：\n{dst}\n\n" +
-            "原件不动；只重写 superblock / TOC（重算 UUID 与 TOC SHA），游戏数据逐字节不变。确定继续吗？";
-        if (MessageBox.Show(this, msg, "修复 S2E under 命名空间", MessageBoxButtons.YesNo,
+            L10n.T("将 pkg{0} 的 Title ID 从 0x{1} 改为 0x{2}，\n", (rep.S2eUnderFixPkg), L10n.Fmt((rep.S2eUnderCurrentId), "X16"), L10n.Fmt((rep.S2eUnderExpectedId), "X16")) +
+            L10n.T("输出新文件：\n{0}\n\n", (dst)) +
+            L10n.T("原件保持不变；只重写 superblock / TOC（重算 UUID 与 TOC SHA），游戏数据不修改。确定继续吗？");
+        if (MessageBox.Show(this, msg, L10n.T("修复 S2E under 命名空间"), MessageBoxButtons.YesNo,
             MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
         busy = true;
         diagCts = new CancellationTokenSource();
         SetBusy(true);
         txtDiagReport.Clear();
-        SetDiagProgress(0, "修复中…");
+        SetDiagProgress(0, L10n.T("修复中…"));
         string fixedPath = null;
         Task.Run(() =>
         {
@@ -1703,8 +1864,8 @@ public partial class Form1 : Form
                 fixedPath = res.NewPath;
                 foreach (var line in res.Lines) AppendDiag(line);
             }
-            catch (OperationCanceledException) { AppendDiag("已取消修复"); }
-            catch (Exception ex) { AppendDiag("修复失败: " + ex.Message); }
+            catch (OperationCanceledException) { AppendDiag(L10n.T("已取消修复")); }
+            catch (Exception ex) { AppendDiag(L10n.T("修复失败: ") + ex.Message); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -1718,7 +1879,7 @@ public partial class Form1 : Form
                         SetDiagNup(fixedPath);
                         RunDiagnostics(); // 自动复验修复后的新文件
                     }
-                    else diagStatus.Text = "就绪";
+                    else diagStatus.Text = L10n.T("就绪");
                 }));
             }
         });
@@ -1745,7 +1906,7 @@ public partial class Form1 : Form
         if (busy) return;
         var rep = lastDiagReport;
         if (rep == null || !SamePath(rep.Path, txtDiagNup.Text))
-        { MessageBox.Show(this, "请先完成诊断，再按结果点修复按钮", "游戏诊断与修复", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请先完成诊断，再按结果点修复按钮"), L10n.T("游戏诊断与修复"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         string src = rep.Path;
         string dst = SuggestDiagFixOutput(src, suffix);
         int saveMiB = 0, cacheMiB = 0;
@@ -1754,7 +1915,7 @@ public partial class Form1 : Form
              !int.TryParse(txtDiagCacheMiB?.Text.Trim(), out cacheMiB) ||
              saveMiB < 1 || saveMiB > 8192 || cacheMiB < 1 || cacheMiB > 8192))
         {
-            MessageBox.Show(this, "存档与缓存大小须为 1..8192 之间的 MiB 整数", "游戏诊断与修复",
+            MessageBox.Show(this, L10n.T("存档与缓存大小须为 1..8192 之间的 MiB 整数"), L10n.T("游戏诊断与修复"),
                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
@@ -1769,8 +1930,8 @@ public partial class Form1 : Form
             diagCts = new CancellationTokenSource();
             SetBusy(true);
             txtDiagReport.Clear();
-            SetDiagProgress(0, "生成修复计划（只读 dry-run）…");
-            AppendDiag("══ 生成修复计划（只读，dry-run）══");
+            SetDiagProgress(0, L10n.T("生成修复计划（只读 dry-run）…"));
+            AppendDiag(L10n.T("══ 生成修复计划（只读，dry-run）══"));
             var token = diagCts.Token;
             Task.Run(() =>
             {
@@ -1789,8 +1950,8 @@ public partial class Form1 : Form
                         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
                     };
                 }
-                catch (OperationCanceledException) { err = "已取消生成计划"; }
-                catch (Exception ex) { err = "生成修复计划失败: " + ex.Message; }
+                catch (OperationCanceledException) { err = L10n.T("已取消生成计划"); }
+                catch (Exception ex) { err = L10n.T("生成修复计划失败: ") + ex.Message; }
                 BeginInvoke(new Action(() =>
                 {
                     busy = false;
@@ -1800,7 +1961,7 @@ public partial class Form1 : Form
                     if (err != null)
                     {
                         AppendDiag(err);
-                        diagStatus.Text = "就绪";
+                        diagStatus.Text = L10n.T("就绪");
                         UpdateModeUi();
                         return;
                     }
@@ -1812,20 +1973,20 @@ public partial class Form1 : Form
                     UpdateModeUi();
                     if (!p.CanExecute)
                     {
-                        diagStatus.Text = "修复计划不可执行：" + p.Reason;
-                        MessageBox.Show(this, "修复计划不可执行：\n" + p.Reason, "游戏诊断与修复",
+                        diagStatus.Text = L10n.T("修复计划不可执行：") + p.Reason;
+                        MessageBox.Show(this, L10n.T("修复计划不可执行：\n") + p.Reason, L10n.T("游戏诊断与修复"),
                             MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
                     if (previewOnly)
                     {
-                        diagStatus.Text = "定点替换计划已生成：核对无误后点「执行定点替换」";
+                        diagStatus.Text = L10n.T("定点替换计划已生成：核对无误后点「执行定点替换」");
                         return;
                     }
-                    string msg = $"将输出新文件：\n{dst}\n\n原件不动；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？";
-                    if (MessageBox.Show(this, msg, "确认定点修复", MessageBoxButtons.YesNo,
+                    string msg = L10n.T("将输出新文件：\n{0}\n\n原件保持不变；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？", (dst));
+                    if (MessageBox.Show(this, msg, L10n.T("确认定点修复"), MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                    { diagStatus.Text = "已取消修复"; return; }
+                    { diagStatus.Text = L10n.T("已取消修复"); return; }
                     ExecuteSurgical(p);
                 }));
             }, token);
@@ -1833,18 +1994,18 @@ public partial class Form1 : Form
         }
         if (!plan.CanExecute)
         {
-            MessageBox.Show(this, "修复计划不可执行：\n" + plan.Reason, "游戏诊断与修复", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L10n.T("修复计划不可执行：\n") + plan.Reason, L10n.T("游戏诊断与修复"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         if (previewOnly)
         {
-            diagStatus.Text = "定点替换计划已生成：核对无误后点「执行定点替换」";
+            diagStatus.Text = L10n.T("定点替换计划已生成：核对无误后点「执行定点替换」");
             return;
         }
-        string confirm = $"将输出新文件：\n{dst}\n\n原件不动；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？";
-        if (MessageBox.Show(this, confirm, "确认定点修复", MessageBoxButtons.YesNo,
+        string confirm = L10n.T("将输出新文件：\n{0}\n\n原件保持不变；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？", (dst));
+        if (MessageBox.Show(this, confirm, L10n.T("确认定点修复"), MessageBoxButtons.YesNo,
             MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-        { diagStatus.Text = "已取消修复"; return; }
+        { diagStatus.Text = L10n.T("已取消修复"); return; }
         ExecuteSurgical(plan);
     }
 
@@ -1854,9 +2015,9 @@ public partial class Form1 : Form
         diagCts = new CancellationTokenSource();
         SetBusy(true);
         txtDiagReport.Clear();
-        SetDiagProgress(0, "定点修复中…");
+        SetDiagProgress(0, L10n.T("定点修复中…"));
         foreach (var line in plan.DryRunLines) AppendDiag(line);
-        AppendDiag("══ 开始执行定点修复 ══");
+        AppendDiag(L10n.T("══ 开始执行定点修复 ══"));
         string fixedPath = null;
         var token = diagCts.Token;
         Task.Run(() =>
@@ -1869,8 +2030,8 @@ public partial class Form1 : Form
                 fixedPath = result.OutputPath;
                 foreach (var line in result.Lines) AppendDiag(line);
             }
-            catch (OperationCanceledException) { AppendDiag("已取消，临时文件已清理"); }
-            catch (Exception ex) { AppendDiag("定点修复失败: " + ex.Message); }
+            catch (OperationCanceledException) { AppendDiag(L10n.T("已取消，临时文件已清理")); }
+            catch (Exception ex) { AppendDiag(L10n.T("定点修复失败: ") + ex.Message); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -1880,7 +2041,7 @@ public partial class Form1 : Form
                     diagCts = null;
                     SetBusy(false);
                     if (fixedPath != null) { SetDiagNup(fixedPath); RunDiagnostics(); }
-                    else { diagStatus.Text = "就绪"; UpdateModeUi(); }
+                    else { diagStatus.Text = L10n.T("就绪"); UpdateModeUi(); }
                 }));
             }
         }, token);
@@ -1895,24 +2056,24 @@ public partial class Form1 : Form
         string dst = SuggestOrderOutputPath(src, true);
         if (File.Exists(dst))
         {
-            MessageBox.Show(this, "默认修复输出已存在，请移走旧文件后再试：\n" + dst,
-                "TOC 前置修复", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L10n.T("默认修复输出已存在，请移走旧文件后再试：\n") + dst,
+                L10n.T("TOC 前置修复"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        string msg = $"将尾部 TOC（{plan.TocSize:N0} B）搬到 0x80，同步修正 sb.toc_off=128 与 sb.file_size。\n" +
-            $"输出新文件：\n{dst}\n\n" +
-            $"当前: {plan.SourceSize / 1e9:F2} GB → 输出: {plan.NewSize / 1e9:F2} GB；" +
-            "payload 逐字节不动。原件不动；完成后全量复验 TOC SHA-256、UUID、结构与 payload SHA-256。确定继续吗？";
-        if (MessageBox.Show(this, msg, "确认 TOC 前置修复", MessageBoxButtons.YesNo,
+        string msg = L10n.T("将尾部 TOC（{0} B）搬到 0x80，同步修正 sb.toc_off=128 与 sb.file_size。\n", L10n.Fmt((plan.TocSize), "N0")) +
+            L10n.T("输出新文件：\n{0}\n\n", (dst)) +
+            L10n.T("当前: {0} GB → 输出: {1} GB；", L10n.Fmt((plan.SourceSize / 1e9), "F2"), L10n.Fmt((plan.NewSize / 1e9), "F2")) +
+            L10n.T("payload 不修改；原件保持不变；完成后全量复验 TOC SHA-256、UUID、结构与 payload SHA-256。确定继续吗？");
+        if (MessageBox.Show(this, msg, L10n.T("确认 TOC 前置修复"), MessageBoxButtons.YesNo,
             MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
 
         busy = true;
         diagCts = new CancellationTokenSource();
         SetBusy(true);
         txtDiagReport.Clear();
-        SetDiagProgress(0, "TOC 前置修复中…");
+        SetDiagProgress(0, L10n.T("TOC 前置修复中…"));
         foreach (var line in plan.Lines) AppendDiag(line);
-        AppendDiag("══ 开始 TOC 前置修复 ══");
+        AppendDiag(L10n.T("══ 开始 TOC 前置修复 ══"));
         string fixedPath = null;
         var token = diagCts.Token;
         Task.Run(() =>
@@ -1923,10 +2084,10 @@ public partial class Form1 : Form
                     new Progress<string>(m => AppendDiag("  " + m)),
                     new Progress<int>(p => SetDiagProgress(p)), token);
                 fixedPath = dst;
-                AppendDiag("OK — 已完成并复验通过：" + dst);
+                AppendDiag(L10n.T("OK — 已完成并复验通过：") + dst);
             }
-            catch (OperationCanceledException) { AppendDiag("已取消，临时文件已清理"); }
-            catch (Exception ex) { AppendDiag("TOC 前置修复失败: " + ex.Message); }
+            catch (OperationCanceledException) { AppendDiag(L10n.T("已取消，临时文件已清理")); }
+            catch (Exception ex) { AppendDiag(L10n.T("TOC 前置修复失败: ") + ex.Message); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -1940,7 +2101,7 @@ public partial class Form1 : Form
                         SetDiagNup(fixedPath);
                         RunDiagnostics(); // 自动复验修复后的新文件
                     }
-                    else { diagStatus.Text = "就绪"; UpdateModeUi(); }
+                    else { diagStatus.Text = L10n.T("就绪"); UpdateModeUi(); }
                 }));
             }
         }, token);
@@ -2067,8 +2228,8 @@ public partial class Form1 : Form
         ClearLoaded();
         UpdateModeUi();
         Log(mode == EditMode.Nup
-            ? "已切换为「NUP 文件」方式：请选择 .nup 文件，修改后点「应用（修改游戏信息）」"
-            : "已切换为「游戏文件夹」方式：请选择已解包的游戏文件夹，修改后点「压制（文件夹 → NUP）」");
+            ? L10n.T("已切换为「NUP 文件」方式：请选择 .nup 文件，修改后点「应用（修改游戏信息）」")
+            : L10n.T("已切换为「游戏文件夹」方式：请选择已解包的游戏文件夹，修改后点「压制（文件夹 → NUP）」"));
     }
 
     private void SetPlaceholder(TextBox box, string text)
@@ -2088,18 +2249,18 @@ public partial class Form1 : Form
         baselineTitleId = baselinePkgVersion = 0; baselineKind = baselineFlags = 0;
         langLoaded = fieldsLoaded = containerLoaded = false;
 
-        SetPlaceholder(txtNup, "选择 nup 文件…");
-        SetPlaceholder(txtArcFolder, "选择已解包的游戏文件夹…");
-        SetPlaceholder(txtName, "输入 HOME 显示的游戏名（填进 16 个语言槽）");
-        SetPlaceholder(txtPublisher, "（可留空，保留原值）");
-        SetPlaceholder(txtVersion, "如 1.0.12（可留空，保留原值）");
-        SetPlaceholder(txtIcon, "选择图片…");
-        SetPlaceholder(txtTitleId, "0x…（16 位十六进制，留空不改）");
-        SetPlaceholder(txtPkgVersion, "0x…（如 0x1000C = 1.0.12）");
-        SetPlaceholder(txtKind, "0=base 2=add-on（留空不改）");
-        SetPlaceholder(txtFlags, "0x…（8 位十六进制，留空不改）");
+        SetPlaceholder(txtNup, L10n.T("选择 nup 文件…"));
+        SetPlaceholder(txtArcFolder, L10n.T("选择已解包的游戏文件夹…"));
+        SetPlaceholder(txtName, L10n.T("输入 HOME 显示的游戏名（填进 16 个语言槽）"));
+        SetPlaceholder(txtPublisher, L10n.T("（可留空，保留原值）"));
+        SetPlaceholder(txtVersion, L10n.T("如 1.0.12（可留空，保留原值）"));
+        SetPlaceholder(txtIcon, L10n.T("选择图片…"));
+        SetPlaceholder(txtTitleId, L10n.T("0x…（16 位十六进制，留空不改）"));
+        SetPlaceholder(txtPkgVersion, L10n.T("0x…（如 0x1000C = 1.0.12）"));
+        SetPlaceholder(txtKind, L10n.T("0=base 2=add-on（留空不改）"));
+        SetPlaceholder(txtFlags, L10n.T("0x…（8 位十六进制，留空不改）"));
         if (picIcon != null) { picIcon.Image?.Dispose(); picIcon.Image = null; }
-        SetIconTip("未选择图标 / 打开 NUP 或游戏文件夹后自动显示包内图标");
+        SetIconTip(L10n.T("未选择图标 / 打开 NUP 或游戏文件夹后自动显示包内图标"));
         if (dgvLangs != null)
             for (int i = 0; i < 16; i++)
                 for (int c = 1; c < 6; c++) dgvLangs.Rows[i].Cells[c].Value = c == 1 ? (object)false : "";
@@ -2132,13 +2293,13 @@ public partial class Form1 : Form
                 if (wantPlaceholder)
                 {
                     savedOutputText = txtOutput.Text;
-                    txtOutput.Text = "（不备份：直接修改原文件）";
+                    txtOutput.Text = L10n.T("（不备份：直接修改原文件）");
                     txtOutput.ForeColor = Color.Gray;
                 }
                 else
                 {
                     string text = savedOutputText;
-                    if (string.IsNullOrWhiteSpace(text) || text.Contains("…") || text.Contains("不备份") || text.Contains("自动或手动"))
+                    if (string.IsNullOrWhiteSpace(text) || text.Contains("…") || text.Contains(L10n.T("不备份")) || text.Contains(L10n.T("自动或手动")))
                         text = folderMode ? SuggestPackOutputName() : (autoOutputPath ?? SuggestOutputName());
                     txtOutput.Text = text;
                     bool placeholder = string.IsNullOrWhiteSpace(text) || text.Contains("…");
@@ -2173,8 +2334,8 @@ public partial class Form1 : Form
         btnPackCancel.Visible = folderMode;
         if (lblOutputHint != null)
             lblOutputHint.Text = folderMode
-                ? "输出 NUP 文件（压制目标，源文件夹只读）:"
-                : "输出 NUP 文件（勾选「备份原文件」时生效）:";
+                ? L10n.T("输出 NUP 文件（压制目标，源文件夹只读）:")
+                : L10n.T("输出 NUP 文件（勾选「备份原文件」时生效）:");
         if (rbModeNup != null && rbModeNup.Checked != !folderMode) rbModeNup.Checked = !folderMode;
         if (rbModeFolder != null && rbModeFolder.Checked != folderMode) rbModeFolder.Checked = folderMode;
         if (rbModeNup != null) rbModeNup.Enabled = !busy;
@@ -2201,7 +2362,7 @@ public partial class Form1 : Form
         bool diagReady = !busy && lastDiagReport != null && !string.IsNullOrWhiteSpace(txtDiagNup.Text) &&
             SamePath(lastDiagReport.Path, txtDiagNup.Text);
         if (btnDiagFixVersion != null) btnDiagFixVersion.Enabled = diagReady && lastDiagReport.VersionZeroPkgs.Count > 0 &&
-            NupSurgicalFix.ParseDisplayVersion(lastDiagReport.SuggestedDisplayVersion).HasValue;
+            NupSurgicalFix.IsDisplayVersion(lastDiagReport.SuggestedDisplayVersion);
         if (btnDiagFixStartup != null) btnDiagFixStartup.Enabled = diagReady && lastDiagReport.NeedStartupUserFix;
         if (btnDiagFixChinese != null) btnDiagFixChinese.Enabled = diagReady && lastDiagReport.NeedChineseLangBits;
         if (btnDiagFixNacp != null)
@@ -2222,14 +2383,15 @@ public partial class Form1 : Form
         bool orderEstOk = orderPathOk && lastOrderEstimate != null &&
             lastOrderEstimate.SourcePath == Path.GetFullPath(txtOrderNup.Text);
         if (btnOrderRun != null) btnOrderRun.Enabled = !busy && orderOutOk && orderEstOk &&
-            lastOrderEstimate.NeedsReorder && lastOrderEstimate.Monotonic;
+            (lastOrderEstimate.NeedsReorder || lastOrderEstimate.NeedTocStandardize) &&
+            lastOrderEstimate.Monotonic;
         if (btnOrderCancel != null) btnOrderCancel.Enabled = busy && orderCts != null;
         SyncOutputForMode();
     }
 
     private NupInfo RequireInfo()
     {
-        if (currentInfo == null || !File.Exists(txtNup.Text)) { Log("请先在「基础信息」选择并读取 NUP 文件"); return null; }
+        if (currentInfo == null || !File.Exists(txtNup.Text)) { Log(L10n.T("请先在「基础信息」选择并读取 NUP 文件")); return null; }
         return currentInfo;
     }
 
@@ -2237,7 +2399,7 @@ public partial class Form1 : Form
     {
         cmbTargetPkg.Items.Clear();
         var primary = st.Pkgs[st.PrimaryIndex];
-        cmbTargetPkg.Items.Add($"自动（pkg{st.PrimaryIndex} {primary.Role}） — 推荐");
+        cmbTargetPkg.Items.Add(L10n.T("自动（pkg{0} {1}） — 推荐", (st.PrimaryIndex), (primary.Role)));
         foreach (var pm in st.Pkgs)
             cmbTargetPkg.Items.Add($"pkg{pm.Index} [{pm.Role}] title=0x{pm.Pkg.TitleId:X16} ver=0x{pm.Pkg.Version:X} meta=[{pm.TlvSummary}]");
         cmbTargetPkg.SelectedIndex = 0;
@@ -2247,11 +2409,11 @@ public partial class Form1 : Form
     {
         processedIcon = null;
         baselineName = r.Name; baselinePublisher = r.Publisher; baselineVersion = r.DisplayVersion;
-        txtName.Text = string.IsNullOrEmpty(r.Name) ? "输入 HOME 显示的游戏名（填进 16 个语言槽）" : r.Name;
+        txtName.Text = string.IsNullOrEmpty(r.Name) ? L10n.T("输入 HOME 显示的游戏名（填进 16 个语言槽）") : r.Name;
         txtName.ForeColor = string.IsNullOrEmpty(r.Name) ? Color.Gray : SystemColors.WindowText;
-        txtPublisher.Text = string.IsNullOrEmpty(r.Publisher) ? "（可留空，保留原值）" : r.Publisher;
+        txtPublisher.Text = string.IsNullOrEmpty(r.Publisher) ? L10n.T("（可留空，保留原值）") : r.Publisher;
         txtPublisher.ForeColor = string.IsNullOrEmpty(r.Publisher) ? Color.Gray : SystemColors.WindowText;
-        txtVersion.Text = string.IsNullOrEmpty(r.DisplayVersion) ? "如 1.0.12（可留空，保留原值）" : r.DisplayVersion;
+        txtVersion.Text = string.IsNullOrEmpty(r.DisplayVersion) ? L10n.T("如 1.0.12（可留空，保留原值）") : r.DisplayVersion;
         txtVersion.ForeColor = string.IsNullOrEmpty(r.DisplayVersion) ? Color.Gray : SystemColors.WindowText;
 
         picIcon.Image?.Dispose();
@@ -2262,41 +2424,41 @@ public partial class Form1 : Form
             {
                 using var ms = new MemoryStream(r.Icon);
                 picIcon.Image = new Bitmap(ms);
-                SetIconTip($"包内已有图标（{r.IconSource}）：{r.Icon.Length / 1024.0:F1} KB\n默认保留原图标；选新图片可替换");
-                txtIcon.Text = "包内已有图标（选新图片可替换）";
+                SetIconTip(L10n.T("包内已有图标（{0}）：{1} KB\n默认保留原图标；选新图片可替换", (r.IconSource), L10n.Fmt((r.Icon.Length / 1024.0), "F1")));
+                txtIcon.Text = L10n.T("包内已有图标（选新图片可替换）");
                 txtIcon.ForeColor = Color.Gray;
             }
             catch
             {
-                SetIconTip($"包内图标（{r.IconSource}）无法解码，可选新图片替换");
-                txtIcon.Text = "选择图片…";
+                SetIconTip(L10n.T("包内图标（{0}）无法解码，可选新图片替换", (r.IconSource)));
+                txtIcon.Text = L10n.T("选择图片…");
                 txtIcon.ForeColor = Color.Gray;
             }
         }
         else
         {
-            SetIconTip("全部 pkg 均无有效图标：可选外部图片写入 TLV 0003");
-            txtIcon.Text = "选择图片…";
+            SetIconTip(L10n.T("全部 pkg 均无有效图标：可选外部图片写入 TLV 0003"));
+            txtIcon.Text = L10n.T("选择图片…");
             txtIcon.ForeColor = Color.Gray;
         }
-        Log($"基础信息已载入：游戏名={r.Name}；发行商={r.Publisher}；显示版本={r.DisplayVersion}");
-        Log("有效信息来源: " + r.Summary().Replace("\n", "；"));
+        Log(L10n.T("基础信息已载入：游戏名={0}；发行商={1}；显示版本={2}", (r.Name), (r.Publisher), (r.DisplayVersion)));
+        Log(L10n.T("有效信息来源: ") + r.Summary().Replace("\n", "；"));
     }
 
     private void InspectSingle(string path)
     {
         try
         {
-            if (!File.Exists(path)) { Log("文件不存在"); return; }
-            Log($"解析 {Path.GetFileName(path)} …");
+            if (!File.Exists(path)) { Log(L10n.T("文件不存在")); return; }
+            Log(L10n.T("解析 {0} …", (Path.GetFileName(path))));
             var info = NupCore.Inspect(path);
             var st = NupCore.Analyze(info, path);
             var resolved = NupCore.Resolve(st);
             sourceKind = SourceKind.Nup;
             currentFolder = null; folderSpecs = null;
             currentInfo = info; currentStructure = st; currentResolved = resolved;
-            Log($"大小 {info.Size / (1024.0*1024*1024):F2} GB；TOC SHA {(info.TocShaOk ? "OK" : "失败")}；大小字段 {(info.SizeOk ? "OK" : "失败")}；{info.Pkgs.Count} 个 package");
-            Log("结构角色: " + st.DescribeRoles());
+            Log(L10n.T("大小 {0} GB；TOC SHA {1}；大小字段 {2}；{3} 个 package", L10n.Fmt((info.Size / (1024.0*1024*1024)), "F2"), ((info.TocShaOk ? "OK" : L10n.T("失败"))), ((info.SizeOk ? "OK" : L10n.T("失败"))), (info.Pkgs.Count)));
+            Log(L10n.T("结构角色: ") + st.DescribeRoles());
             foreach (var pm in st.Pkgs)
             {
                 var p = pm.Pkg;
@@ -2312,7 +2474,7 @@ public partial class Form1 : Form
             {
                 autoOutputPath = SuggestOutputName();
                 savedOutputText = autoOutputPath;
-                Log("当前为原地修改模式（不备份原文件），输出路径不生效");
+                Log(L10n.T("当前为原地修改模式（不备份原文件），输出路径不生效"));
             }
             else
             {
@@ -2321,20 +2483,20 @@ public partial class Form1 : Form
                 if (autoOutputPath != null || outputPlaceholder)
                 {
                     SetOutputPath(SuggestOutputName(), true);
-                    Log("输出路径已自动更新: " + txtOutput.Text);
+                    Log(L10n.T("输出路径已自动更新: ") + txtOutput.Text);
                 }
                 else
                 {
-                    Log("输出路径保持手动指定: " + txtOutput.Text);
+                    Log(L10n.T("输出路径保持手动指定: ") + txtOutput.Text);
                 }
             }
             SetDiagNup(path);    // 同步到「游戏诊断与修复」顶层页，方便直接一键体检
             SetArchiveNup(path); // 同步到「解包」页，自动带出输出目录并读取 pkg 列表
             SetOrderNup(path);   // 同步到「HOME 顺序重排」顶层页
             UpdateModeUi();
-            Log("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；解包页与诊断页已同步 NUP 路径");
+            Log(L10n.T("已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；解包页与诊断页已同步 NUP 路径"));
         }
-        catch (Exception ex) { sourceKind = SourceKind.None; UpdateModeUi(); Log("解析失败: " + ex.Message); }
+        catch (Exception ex) { sourceKind = SourceKind.None; UpdateModeUi(); Log(L10n.T("解析失败: ") + ex.Message); }
     }
 
     private void LoadLangGrid(NupCore.ResolvedMeta r)
@@ -2354,10 +2516,10 @@ public partial class Form1 : Form
         }
         langLoaded = true;
         string fmt = nacp != null && nacp[NupCore.NacpTitlesFormat] == 1
-            ? (NupCore.IsPackedNacp(nacp) ? "压缩标题表" : "压缩标题表损坏，应用时将转为明文修复") : "明文标题表";
+            ? (NupCore.IsPackedNacp(nacp) ? L10n.T("压缩标题表") : L10n.T("压缩标题表损坏，应用时将转为明文修复")) : L10n.T("明文标题表");
         Log(nacp != null
-            ? $"已读入 16 语言槽（来源 {r.NacpSource}，{fmt}）；掩码 0x{mask:X4}"
-            : "全部 pkg 均无有效 NACP，语言槽当前值留空；可从下方「按 Title ID 查询」或手工填写");
+            ? L10n.T("已读入 16 语言槽（来源 {0}，{1}）；掩码 0x{2}", (r.NacpSource), (fmt), L10n.Fmt((mask), "X4"))
+            : L10n.T("全部 pkg 均无有效 NACP，语言槽当前值留空；可从下方「按 Title ID 查询」或手动填写"));
     }
 
     private void SetAllLangChecks(bool on)
@@ -2383,8 +2545,8 @@ public partial class Form1 : Form
             dgvFields.Rows[i].Cells[3].Value = ""; // 切换文件时清空上一次的新值
         }
         fieldsLoaded = true;
-        Log(nacp != null ? $"已读入 {NupCore.NacpFields.Length} 个 NACP 字段的当前值（来源 {r.NacpSource}）"
-                         : "全部 pkg 均无有效 NACP，高级字段当前值留空");
+        Log(nacp != null ? L10n.T("已读入 {0} 个 NACP 字段的当前值（来源 {1}）", (NupCore.NacpFields.Length), (r.NacpSource))
+                         : L10n.T("全部 pkg 均无有效 NACP，高级字段当前值留空"));
     }
 
     private void LoadContainerFields(NupCore.NupStructure st)
@@ -2402,11 +2564,30 @@ public partial class Form1 : Form
         txtFlags.Text = "0x" + p.Flags.ToString("X2");
         txtFlags.ForeColor = SystemColors.WindowText;
         containerLoaded = true;
-        Log($"容器字段已载入 pkg{st.PrimaryIndex}（{st.Pkgs[st.PrimaryIndex].Role}）：title=0x{p.TitleId:X16} ver=0x{p.Version:X} kind={p.Kind} flags=0x{p.Flags:X2}");
+        Log(L10n.T("容器字段已载入 pkg{0}（{1}）：title=0x{2} ver=0x{3} kind={4} flags=0x{5}", (st.PrimaryIndex), (st.Pkgs[st.PrimaryIndex].Role), L10n.Fmt((p.TitleId), "X16"), L10n.Fmt((p.Version), "X"), (p.Kind), L10n.Fmt((p.Flags), "X2")));
+    }
+
+    /// <summary>设置或刷新所有悬浮提示（随语言切换同步更新）。</summary>
+    private void ApplyTips()
+    {
+        if (nacpTip != null && txtDiagSaveMiB != null && txtDiagCacheMiB != null)
+        {
+            nacpTip.SetToolTip(txtDiagSaveMiB, L10n.T(
+                "含义：单用户存档与日志容量及其上限（NACP 0x3080 / 0x3088 / 0x3148 / 0x3150），补齐缺失 TLV 0002 时写入。\n" +
+                "取值范围：1–8192 之间的 MiB 整数。\n" +
+                "建议值：512 MiB（默认；高于 HOME 兜底 256 / 128 MiB，可满足多数大型游戏；偏大会多占主机空间）。"));
+            nacpTip.SetToolTip(txtDiagCacheMiB, L10n.T(
+                "含义：缓存存储空间（NACP 0x3170）；缓存日志 0x3178 自动取缓存的 1/4，缓存上限 0x3180 取 2×(缓存+日志)。\n" +
+                "取值范围：1–8192 之间的 MiB 整数。\n" +
+                "建议值：1024 MiB（默认；高于 HOME 兜底 64 / 16 MiB，可满足多数大型游戏；偏大会多占主机空间）。"));
+        }
+        if (iconTip != null && picIcon != null && lastIconTipText != null)
+            iconTip.SetToolTip(picIcon, L10n.T(lastIconTipText));
     }
 
     private void SetIconTip(string text)
     {
+        lastIconTipText = text;
         if (iconTip != null && picIcon != null) iconTip.SetToolTip(picIcon, text);
     }
 
@@ -2414,16 +2595,16 @@ public partial class Form1 : Form
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(txtIcon.Text) || !File.Exists(txtIcon.Text)) { Log("请先选择图标文件"); return; }
+            if (string.IsNullOrWhiteSpace(txtIcon.Text) || !File.Exists(txtIcon.Text)) { Log(L10n.T("请先选择图标文件")); return; }
             var r = IconProcessor.Process(txtIcon.Text);
             processedIcon = r.Jpeg;
             using var ms = new MemoryStream(r.Jpeg);
             picIcon.Image?.Dispose();
             picIcon.Image = new Bitmap(ms);
-            SetIconTip($"新图标：原图 → 256×256 JPEG\n质量 Q{r.Quality}，{r.Bytes / 1024.0:F1} KB（上限 128 KB）\n应用时写入 TLV 0003");
-            Log($"图标预处理完成：256×256 JPEG，Q{r.Quality}，{r.Bytes} 字节");
+            SetIconTip(L10n.T("新图标：原图 → 256×256 JPEG\n质量 Q{0}，{1} KB（上限 128 KB）\n应用时写入 TLV 0003", (r.Quality), L10n.Fmt((r.Bytes / 1024.0), "F1")));
+            Log(L10n.T("图标预处理完成：256×256 JPEG，Q{0}，{1} 字节", (r.Quality), (r.Bytes)));
         }
-        catch (Exception ex) { Log("图标处理失败: " + ex.Message); }
+        catch (Exception ex) { Log(L10n.T("图标处理失败: ") + ex.Message); }
     }
 
     private NupCore.WriteOptions CollectOptions()
@@ -2485,7 +2666,7 @@ public partial class Form1 : Form
             // 与基线（newest 的当前值）比较，仅当实际改动时才作为覆盖项，避免无改动也重写 TOC/UUID
             if (!string.IsNullOrWhiteSpace(txtPkgVersion.Text))
             {
-                uint v = ParseHexU32(txtPkgVersion.Text, "pkg 版本");
+                uint v = ParseHexU32(txtPkgVersion.Text, L10n.T("pkg 版本"));
                 if (v != baselinePkgVersion) opt.PkgVersion = v;
             }
             if (!string.IsNullOrWhiteSpace(txtTitleId.Text))
@@ -2514,20 +2695,20 @@ public partial class Form1 : Form
     private void ApplySingle()
     {
         if (sourceKind != SourceKind.Nup || string.IsNullOrWhiteSpace(txtNup.Text) || !File.Exists(txtNup.Text))
-        { MessageBox.Show(this, "请先选择有效的 NUP 文件", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("请先选择有效的 NUP 文件"), L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
         NupCore.WriteOptions opt;
         try { opt = CollectOptions(); }
         catch (Exception ex)
-        { MessageBox.Show(this, "参数错误: " + ex.Message, "参数错误", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        { MessageBox.Show(this, L10n.T("参数错误: ") + ex.Message, L10n.T("参数错误"), MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
         var errs = NupCore.ValidateOptions(opt);
         if (errs.Count > 0)
         {
-            MessageBox.Show(this, "以下新值无效，请修正后再应用：\n\n - " + string.Join("\n - ", errs),
-                "参数校验失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L10n.T("以下新值无效，请修正后再应用：\n\n - ") + string.Join("\n - ", errs),
+                L10n.T("参数校验失败"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         if (!HasMetaChanges(opt))
-        { MessageBox.Show(this, "没有检测到改动：请修改游戏名、发行商、版本、图标或其他字段", "提示", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+        { MessageBox.Show(this, L10n.T("没有检测到改动：请修改游戏名、发行商、版本、图标或其他字段"), L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
 
         string src = txtNup.Text;
         bool backup = chkBackup == null || chkBackup.Checked;
@@ -2538,21 +2719,21 @@ public partial class Form1 : Form
             outPath = txtOutput.ForeColor == Color.Gray ? "" : txtOutput.Text;
             if (string.IsNullOrWhiteSpace(outPath) || outPath.Contains("…")) outPath = SuggestOutputName();
             if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(outPath), StringComparison.OrdinalIgnoreCase))
-            { Log("输出路径不能等于源文件"); return; }
+            { Log(L10n.T("输出路径不能等于源文件")); return; }
             outExistedBefore = File.Exists(outPath);
             if (outExistedBefore &&
-                MessageBox.Show("输出文件已存在，覆盖吗？", "确认", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                MessageBox.Show(L10n.T("输出文件已存在，覆盖吗？"), L10n.T("确认"), MessageBoxButtons.YesNo) != DialogResult.Yes) return;
         }
         else
         {
             string warn =
-                "⚠ 原地修改风险提示 ⚠\n\n" +
-                "你没有勾选「备份原文件」，程序将直接修改原文件：\n  " + src + "\n\n" +
-                "修改仅涉及 meta / TOC / superblock，游戏数据本体不改动，也不会做文件重组判断或额外耗时分析；但：\n" +
-                " • 写入过程中若断电、蓝屏或强制退出，原文件可能损坏且无法恢复；\n" +
-                " • 修改后无法撤销（除非你事先自行另存副本）。\n\n" +
-                "强烈建议勾选「备份原文件」输出新文件。确定仍要直接修改原文件吗？";
-            if (MessageBox.Show(this, warn, "高风险操作确认", MessageBoxButtons.YesNo,
+                L10n.T("⚠ 原地修改风险提示 ⚠\n\n") +
+                L10n.T("你没有勾选「备份原文件」，程序将直接修改原文件：\n  ") + src + "\n\n" +
+                L10n.T("修改仅涉及 meta / TOC / superblock，游戏数据本体不改动，也不会做文件重组判断或额外耗时分析；但：\n") +
+                L10n.T(" • 写入过程中若断电、蓝屏或强制退出，原文件可能损坏且无法恢复；\n") +
+                L10n.T(" • 修改后无法撤销（除非你事先自行另存副本）。\n\n") +
+                L10n.T("强烈建议勾选「备份原文件」输出新文件。确定仍要直接修改原文件吗？");
+            if (MessageBox.Show(this, warn, L10n.T("高风险操作确认"), MessageBoxButtons.YesNo,
                 MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         }
         if (!string.IsNullOrWhiteSpace(txtIcon.Text) && File.Exists(txtIcon.Text) && processedIcon == null)
@@ -2563,12 +2744,12 @@ public partial class Form1 : Form
         {
             RunApplyAsync(ct =>
             {
-                Log("原地快速修改信息：仅更新 meta / TOC / superblock，不进行文件重组判断，游戏数据本体不动");
+                Log(L10n.T("原地快速修改信息：仅更新 meta / TOC / superblock，不进行文件重组判断，游戏数据不修改"));
                 var res = NupCore.WriteFile(src, outPath, -1, opt, new Progress<string>(Log),
                     new Progress<NupCore.WriteProgress>(p => SetProgress(p.Percent, p.Message)), ct);
                 foreach (var line in res.SummaryLines) LogOnly(line);
                 SetProgress(100);
-                BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
+                BeginInvoke(new Action(() => lblStatus.Text = L10n.T("就绪")));
             });
             return;
         }
@@ -2583,7 +2764,7 @@ public partial class Form1 : Form
                 if (reorderReady) return;
                 try { if (tmpOrder != null && File.Exists(tmpOrder)) File.Delete(tmpOrder); }
                 catch { /* 清理失败不掩盖原始错误 */ }
-                // 取消/失败时清理本次新建但未提交的输出文件；已存在的覆盖目标不动
+                // 取消/失败时清理本次新建但未提交的输出文件；已存在的覆盖目标保持不变
                 try { if (!outExistedBefore && File.Exists(outPath)) File.Delete(outPath); }
                 catch { /* 清理失败不掩盖原始错误 */ }
             }
@@ -2591,7 +2772,7 @@ public partial class Form1 : Form
             {
                 try
                 {
-                    Log($"【另存策略】{(reorder ? "减少主机安装空间占用（保存信息后按 HOME 顺序重组）" : "默认保存（仅改信息，保持原物理布局）")}");
+                    Log(L10n.T("【另存策略】{0}", ((reorder ? L10n.T("减少主机安装空间占用（保存信息后按 HOME 顺序重组）") : L10n.T("默认保存（仅改信息，保持原物理布局）")))));
                     var res = NupCore.WriteFile(src, outPath, -1, opt, new Progress<string>(Log),
                         new Progress<NupCore.WriteProgress>(p => SetProgress(p.Percent, p.Message)), ct);
                     foreach (var line in res.SummaryLines) LogOnly(line);
@@ -2599,17 +2780,17 @@ public partial class Form1 : Form
                     {
                         tmpOrder = outPath + ".reorder.tmp";
                         if (File.Exists(tmpOrder)) File.Delete(tmpOrder);
-                        Log("正在按减少主机安装空间占用策略重组另存文件（源文件不动）…");
+                        Log(L10n.T("正在按减少主机安装空间占用策略重组另存文件（源文件不修改）…"));
                         NupHomeOrder.Reorder(outPath, tmpOrder,
                             new Progress<string>(m => LogOnly("  " + m)),
-                            new Progress<int>(p => SetProgress(p, "重组另存")), ct);
+                            new Progress<int>(p => SetProgress(p, L10n.T("重组另存"))), ct);
                         reorderReady = true;
                         CommitReorderOutput(outPath, tmpOrder);
                         tmpOrder = null;
-                        Log("重组策略完成：另存文件已按 HOME 单调顺序排列，SeedSwap 可直接串流安装");
+                        Log(L10n.T("重组策略完成：另存文件已按 HOME 单调顺序排列，SeedSwap 可直接串流安装"));
                     }
                     SetProgress(100);
-                    BeginInvoke(new Action(() => lblStatus.Text = "就绪"));
+                    BeginInvoke(new Action(() => lblStatus.Text = L10n.T("就绪")));
                 }
                 catch (OperationCanceledException) { Cleanup(); throw; }
                 catch { Cleanup(); throw; }
@@ -2618,7 +2799,7 @@ public partial class Form1 : Form
 
         busy = true;
         SetBusy(true);
-        lblStatus.Text = "正在分析 NUP 文件结构（只读，不读游戏内容）…";
+        lblStatus.Text = L10n.T("正在分析 NUP 文件结构（只读，不读游戏内容）…");
         Task.Run(() =>
         {
             try { return NupHomeOrder.Estimate(src); }
@@ -2635,11 +2816,11 @@ public partial class Form1 : Form
                 {
                     LogOnly(est.Summary);
                     string msg = BuildHomeOrderPrompt(est.Delta);
-                    var ans = MessageBox.Show(this, msg, "游戏文件重组", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    var ans = MessageBox.Show(this, msg, L10n.T("游戏文件重组"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
                     if (ans == DialogResult.Cancel)
                     {
-                        LogOnly("已取消另存，未写入任何文件");
-                        lblStatus.Text = "就绪";
+                        LogOnly(L10n.T("已取消另存，未写入任何文件"));
+                        lblStatus.Text = L10n.T("就绪");
                         return;
                     }
                     reorder = ans == DialogResult.Yes;
@@ -2658,23 +2839,23 @@ public partial class Form1 : Form
             tid = currentStructure.Pkgs[currentStructure.PrimaryIndex].Pkg.TitleId;
         if (tid == null)
         {
-            MessageBox.Show(this, "无法取得 Title ID：请先在「基础信息」页打开 NUP 文件或游戏文件夹，或在「容器 / pkg 记录」页填写 16 位十六进制 Title ID。",
-                "提示", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, L10n.T("无法取得 Title ID：请先在「基础信息」页打开 NUP 文件或游戏文件夹，或在「容器 / pkg 记录」页填写 16 位十六进制 Title ID。"),
+                L10n.T("提示"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         lastLookupTitleId = tid.Value;
         string hex = tid.Value.ToString("X16");
         if (MessageBox.Show(this,
-            $"将并行查询 Title ID {hex} 的 4 个任天堂官方商店（US / GB / JP / HK）与官方商店索引，\n" +
-            "若输入为更新补丁或 DLC 的 Title ID，官方商店未命中时会自动尝试对应游戏本体 ID。\n" +
-            "优先使用任天堂官网的名称、发行商、nsuid、语言与图标；若官方全部不可用，会再询问是否从候选接口提取。\n" +
-            "填入后仍需点「应用」（NUP 文件方式）或「压制」（游戏文件夹方式）才会写入修改结果。是否继续？",
-            "联网查询", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            L10n.T("将并行查询 Title ID {0} 的 4 个任天堂官方商店（US / GB / JP / HK）与官方商店索引，\n", (hex)) +
+            L10n.T("若输入为更新补丁或 DLC 的 Title ID，官方商店未命中时会自动尝试对应游戏本体 ID。\n") +
+            L10n.T("优先使用任天堂官网的名称、发行商、nsuid、语言与图标；若官方全部不可用，会再询问是否从候选接口提取。\n") +
+            L10n.T("填入后仍需点「应用」（NUP 文件方式）或「压制」（游戏文件夹方式）才会写入修改结果。是否继续？"),
+            L10n.T("联网查询"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
         string hintName = currentResolved?.Name;
         RunAsync(() =>
         {
-            SetProgress(10, "正在并行查询 4 个任天堂官方商店…");
+            SetProgress(10, L10n.T("正在并行查询 4 个任天堂官方商店…"));
             var official = TitleIdLookup.QueryOfficial(tid.Value, Log);
             if (official.OfficialOk)
             {
@@ -2687,13 +2868,13 @@ public partial class Form1 : Form
             Invoke(new Action(() =>
             {
                 useCandidates = MessageBox.Show(this,
-                    "4 个任天堂官方商店均未返回信息。\n是否从候选接口（任天堂商店索引 / TitleDB）提取近似信息？\n" +
-                    "若存在多个近似结果，会列出候选供你挑选名称与图标。",
-                    "官方商店不可用", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
+                    L10n.T("4 个任天堂官方商店均未返回信息。\n是否从候选接口（任天堂商店索引 / TitleDB）提取近似信息？\n") +
+                    L10n.T("若存在多个近似结果，会列出候选供你挑选名称与图标。"),
+                    L10n.T("官方商店不可用"), MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             }));
             if (!useCandidates)
             {
-                BeginInvoke(new Action(() => Log("已跳过候选接口查询")));
+                BeginInvoke(new Action(() => Log(L10n.T("已跳过候选接口查询"))));
                 return;
             }
             var cands = TitleIdLookup.QueryCandidates(tid.Value, hintName, Log);
@@ -2706,24 +2887,24 @@ public partial class Form1 : Form
     {
         if (cands == null || cands.Count == 0)
         {
-            Log("候选接口未返回任何可用信息（可手动填写游戏名并选图）");
-            MessageBox.Show(this, "候选接口未返回任何可用信息，请手动填写游戏名并选择图标。", "无结果",
+            Log(L10n.T("候选接口未返回任何可用信息（可手动填写游戏名并选图）"));
+            MessageBox.Show(this, L10n.T("候选接口未返回任何可用信息，请手动填写游戏名并选择图标。"), L10n.T("无结果"),
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
         if (cands.Count == 1)
         {
-            Log($"候选接口仅 1 条结果，直接采用：{cands[0].Display}");
+            Log(L10n.T("候选接口仅 1 条结果，直接采用：{0}", (cands[0].Display)));
             ApplyCandidate(cands[0]);
             return;
         }
         using var picker = new CandidatePickerForm(cands);
         if (picker.ShowDialog(this) != DialogResult.OK || picker.Selected == null)
         {
-            Log("已取消候选选择");
+            Log(L10n.T("已取消候选选择"));
             return;
         }
-        Log($"已选择候选：{picker.Selected.Display}");
+        Log(L10n.T("已选择候选：{0}", (picker.Selected.Display)));
         ApplyCandidate(picker.Selected);
     }
 
@@ -2744,7 +2925,7 @@ public partial class Form1 : Form
             m.LangNames[slot] = c.Title;
         }
         ApplyOnlineMeta(m);
-        Log("注意：以上信息来自候选接口，非任天堂官方商店确认，请核对后使用");
+        Log(L10n.T("注意：以上信息来自候选接口，非任天堂官方商店确认，请核对后使用"));
     }
 
     // 候选信息选择窗口：列出每条候选的名称 / 发行商 / 来源 / nsuid，并预览对应图标
@@ -2759,7 +2940,7 @@ public partial class Form1 : Form
         public CandidatePickerForm(List<LookupCandidate> candidates)
         {
             cands = candidates;
-            Text = "选择要使用的候选信息与图标";
+            Text = L10n.T("选择要使用的候选信息与图标");
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = MinimizeBox = false;
@@ -2784,8 +2965,8 @@ public partial class Form1 : Form
             body.Controls.Add(right, 1, 0);
 
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 42, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 6, 10, 6) };
-            var ok = new Button { Text = "使用所选", Width = 100, DialogResult = DialogResult.OK };
-            var cancel = new Button { Text = "取消", Width = 80, DialogResult = DialogResult.Cancel };
+            var ok = new Button { Text = L10n.T("使用所选"), Width = 100, DialogResult = DialogResult.OK };
+            var cancel = new Button { Text = L10n.T("取消"), Width = 80, DialogResult = DialogResult.Cancel };
             buttons.Controls.Add(ok);
             buttons.Controls.Add(cancel);
             AcceptButton = ok; CancelButton = cancel;
@@ -2806,11 +2987,11 @@ public partial class Form1 : Form
             {
                 try { using var ms = new MemoryStream(c.IconJpeg); pic.Image = new Bitmap(ms); } catch { }
             }
-            detail.Text = $"来源：{c.Source}\n" +
-                          $"名称：{c.Title}\n" +
-                          $"发行商：{(string.IsNullOrEmpty(c.Publisher) ? "(空)" : c.Publisher)}\n" +
-                          $"匹配度：{c.Score:F2}" +
-                          (string.IsNullOrEmpty(c.IconSource) ? "\n图标：无" : $"\n图标：{c.IconSource}");
+            detail.Text = L10n.T("来源：{0}\n", (c.Source)) +
+                          L10n.T("名称：{0}\n", (c.Title)) +
+                          L10n.T("发行商：{0}\n", ((string.IsNullOrEmpty(c.Publisher) ? L10n.T("(空)") : c.Publisher))) +
+                          L10n.T("匹配度：{0}", L10n.Fmt((c.Score), "F2")) +
+                          (string.IsNullOrEmpty(c.IconSource) ? L10n.T("\n图标：无") : L10n.T("\n图标：{0}", (c.IconSource)));
         }
     }
 
@@ -2828,13 +3009,13 @@ public partial class Form1 : Form
             string name = m.LangNames[best];
             txtName.Text = name;
             txtName.ForeColor = SystemColors.WindowText;
-            Log($"已填入游戏名（{NupCore.LangNames[best].Split(' ')[0]}）: {name}");
+            Log(L10n.T("已填入游戏名（{0}）: {1}", (NupCore.LangNames[best].Split(' ')[0]), (name)));
         }
         if (!string.IsNullOrEmpty(m.Publisher))
         {
             txtPublisher.Text = m.Publisher;
             txtPublisher.ForeColor = SystemColors.WindowText;
-            Log("已填入发行商: " + m.Publisher);
+            Log(L10n.T("已填入发行商: ") + m.Publisher);
         }
         if (m.LangNames.Count > 0)
         {
@@ -2844,7 +3025,7 @@ public partial class Form1 : Form
                 if (!string.IsNullOrEmpty(m.Publisher)) dgvLangs.Rows[kv.Key].Cells[5].Value = m.Publisher;
             }
             langLoaded = true;
-            Log($"已填入语言页 {m.LangNames.Count} 个语言槽的官方名称");
+            Log(L10n.T("已填入语言页 {0} 个语言槽的官方名称", (m.LangNames.Count)));
         }
         // 官方区域商店 / 官方索引确认过的语言，自动勾选「支持」位；
         // 只置位，不清除原包已勾选的其他语言位，避免误关原本支持的语言。
@@ -2854,11 +3035,11 @@ public partial class Form1 : Form
             foreach (int i in slots) dgvLangs.Rows[i].Cells[1].Value = true;
             langLoaded = true;
             string tags = string.Join(", ", slots.Select(i => NupCore.LangNames[i].Split(' ')[0]));
-            Log($"已自动勾选 {slots.Length} 个官方支持语言位：{tags}（应用时这些语言必须有游戏名，缺名请填「新名字」或取消勾选）");
+            Log(L10n.T("已自动勾选 {0} 个官方支持语言位：{1}（应用时这些语言必须有游戏名，缺名请填「新名字」或取消勾选）", (slots.Length), (tags)));
         }
         else if (m.LangNames.Count > 0)
         {
-            Log("仅第三方数据库命中，未自动勾选「支持」位，请在语言页手动确认");
+            Log(L10n.T("仅第三方数据库命中，未自动勾选「支持」位，请在语言页手动确认"));
         }
         if (m.IconJpeg != null)
         {
@@ -2866,9 +3047,9 @@ public partial class Form1 : Form
             using var ms = new MemoryStream(m.IconJpeg);
             picIcon.Image?.Dispose();
             picIcon.Image = new Bitmap(ms);
-            txtIcon.Text = "联网获取：" + m.IconSource;
+            txtIcon.Text = L10n.T("联网获取：") + m.IconSource;
             txtIcon.ForeColor = SystemColors.WindowText;
-            SetIconTip($"联网获取图标（{m.IconSource}）\n256×256 JPEG，{m.IconJpeg.Length / 1024.0:F1} KB\n应用时写入 TLV 0003");
+            SetIconTip(L10n.T("联网获取图标（{0}）\n256×256 JPEG，{1} KB\n应用时写入 TLV 0003", (m.IconSource), L10n.Fmt((m.IconJpeg.Length / 1024.0), "F1")));
             if (chkSaveIconCopy != null && chkSaveIconCopy.Checked)
             {
                 try
@@ -2877,13 +3058,13 @@ public partial class Form1 : Form
                     string enName = m.LangNames.TryGetValue(0, out var en0) && !string.IsNullOrWhiteSpace(en0) ? en0
                                   : m.LangNames.TryGetValue(1, out var en1) && !string.IsNullOrWhiteSpace(en1) ? en1 : null;
                     string saved = SaveIconCopy(m.IconJpeg, lastLookupTitleId, null, enName);
-                    Log("已保存图标副本: " + saved);
+                    Log(L10n.T("已保存图标副本: ") + saved);
                 }
-                catch (Exception ex) { Log("保存图标副本失败: " + ex.Message); }
+                catch (Exception ex) { Log(L10n.T("保存图标副本失败: ") + ex.Message); }
             }
         }
-        Log("联网查询完成，来源: " + (m.Sources.Count > 0 ? string.Join(" + ", m.Sources) : "无") +
-            "；请检查后点「应用」写入新文件");
+        Log(L10n.T("联网查询完成，来源: ") + (m.Sources.Count > 0 ? string.Join(" + ", m.Sources) : L10n.T("无")) +
+            L10n.T("；请检查后点「应用」写入新文件"));
     }
 
     // 把从网络下载并预处理后的 256×256 JPEG 图标保存到程序目录的 icon 文件夹，
@@ -2891,7 +3072,7 @@ public partial class Form1 : Form
     // 无英文名时回退 Title ID，重复查询覆盖为最新图标。
     public static string SaveIconCopy(byte[] jpeg, ulong? titleId, string baseDir = null, string gameName = null)
     {
-        if (jpeg == null || jpeg.Length == 0) throw new InvalidDataException("图标数据为空");
+        if (jpeg == null || jpeg.Length == 0) throw new InvalidDataException(L10n.T("图标数据为空"));
         string dir = Path.Combine(baseDir ?? AppContext.BaseDirectory, "icon");
         Directory.CreateDirectory(dir);
         string stem = SafeIconFileName(gameName);
@@ -2968,12 +3149,12 @@ public partial class Form1 : Form
         arcCts = new CancellationTokenSource();
         if (btnArcCancel != null) btnArcCancel.Enabled = true;
         if (txtArcLog != null) txtArcLog.Clear();
-        SetArcProgress(new ArchiveProgress { Percent = 0, Stage = "处理中…" });
+        SetArcProgress(new ArchiveProgress { Percent = 0, Stage = L10n.T("处理中…") });
         Task.Run(() =>
         {
             try { work(arcCts.Token); }
-            catch (OperationCanceledException) { LogArc("已取消"); }
-            catch (Exception ex) { LogArc("错误: " + ex.Message); }
+            catch (OperationCanceledException) { LogArc(L10n.T("已取消")); }
+            catch (Exception ex) { LogArc(L10n.T("错误: ") + ex.Message); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -2983,7 +3164,7 @@ public partial class Form1 : Form
                     arcCts?.Dispose();
                     arcCts = null;
                     if (btnArcCancel != null) btnArcCancel.Enabled = false;
-                    if (arcStatus.Text == "处理中…") arcStatus.Text = "就绪";
+                    if (arcStatus.Text == L10n.T("处理中…")) arcStatus.Text = L10n.T("就绪");
                 }));
             }
         });
@@ -2998,12 +3179,12 @@ public partial class Form1 : Form
         SetBusy(true);
         txtLog.Clear();
         SetProgress(0);
-        lblStatus.Text = "处理中…";
+        lblStatus.Text = L10n.T("处理中…");
         Task.Run(() =>
         {
             try { work(cts.Token); }
-            catch (OperationCanceledException) { BeginInvoke(new Action(() => Log("已取消应用"))); }
-            catch (Exception ex) { BeginInvoke(new Action(() => Log("错误: " + ex.Message))); }
+            catch (OperationCanceledException) { BeginInvoke(new Action(() => Log(L10n.T("已取消应用")))); }
+            catch (Exception ex) { BeginInvoke(new Action(() => Log(L10n.T("错误: ") + ex.Message))); }
             finally
             {
                 BeginInvoke(new Action(() =>
@@ -3012,7 +3193,7 @@ public partial class Form1 : Form
                     applyCts?.Dispose();
                     applyCts = null;
                     SetBusy(false);
-                    if (lblStatus.Text == "处理中…") lblStatus.Text = "就绪";
+                    if (lblStatus.Text == L10n.T("处理中…")) lblStatus.Text = L10n.T("就绪");
                 }));
             }
         });
@@ -3025,18 +3206,18 @@ public partial class Form1 : Form
         SetBusy(true);
         txtLog.Clear();
         SetProgress(0);
-        lblStatus.Text = "处理中…";
+        lblStatus.Text = L10n.T("处理中…");
         Task.Run(() =>
         {
             try { work(); }
-            catch (Exception ex) { BeginInvoke(new Action(() => Log("错误: " + ex.Message))); }
+            catch (Exception ex) { BeginInvoke(new Action(() => Log(L10n.T("错误: ") + ex.Message))); }
             finally
             {
                 BeginInvoke(new Action(() =>
                 {
                     busy = false;
                     SetBusy(false);
-                    if (lblStatus.Text == "处理中…") lblStatus.Text = "就绪";
+                    if (lblStatus.Text == L10n.T("处理中…")) lblStatus.Text = L10n.T("就绪");
                 }));
             }
         });

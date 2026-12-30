@@ -42,7 +42,7 @@ namespace NupEditor
         public bool Verify = true;         // 提交前全量复验
         public bool HomeDirectOrder = false; // 直装优先：按 HOME 单调顺序规划并禁止跨 title 共享 extent，避免 SeedSwap 回退
 
-        // 内存态元数据覆盖：由「基础信息」页读取文件夹后传入，源文件夹保持只读不动。
+        // 内存态元数据覆盖：由「基础信息」页读取文件夹后传入，源文件夹保持只读，不修改。
         public List<NupArchive.PkgSpec> PkgSpecsOverride;  // 非 null 时替代 ReadFolderPackages 的结果
         public Dictionary<string, byte[]> FileOverrides;   // 文件绝对路径 -> 内存字节（仅覆盖已存在的树内文件）
     }
@@ -145,10 +145,10 @@ namespace NupEditor
             Size = _fs.Length;
         }
 
-        public static NupArchive Open(string path, CancellationToken ct = default)
+        public static NupArchive Open(string path, CancellationToken ct = default, bool requireUuid = true)
         {
             var ar = new NupArchive(path);
-            try { ar.Parse(ct); return ar; }
+            try { ar.Parse(ct, requireUuid); return ar; }
             catch { ar.Dispose(); throw; }
         }
 
@@ -161,7 +161,7 @@ namespace NupEditor
 
         private static void Check(CancellationToken ct)
         {
-            if (ct.IsCancellationRequested) throw new OperationCanceledException("操作已取消");
+            if (ct.IsCancellationRequested) throw new OperationCanceledException(L10n.T("操作已取消"));
         }
 
         private static void Require(bool cond, string msg)
@@ -174,34 +174,34 @@ namespace NupEditor
 
         private static void SafeName(string name, bool root = false)
         {
-            if (name == null) throw new InvalidDataException("归档中出现空文件名");
+            if (name == null) throw new InvalidDataException(L10n.T("归档中出现空文件名"));
             // SeedSwap 允许 root 目录为空名，也允许为 dump 文件夹名（如 "base" / "262144" / "0"）；
             // 非空根名只需满足与其他目录名相同的安全规则。
             if (root && name.Length == 0) return;
             if (name.Length == 0 || name == "." || name == ".." ||
                 name.IndexOfAny(new[] { '/', '\\', '\0', '<', '>', '"', ':', '|', '?', '*' }) >= 0)
-                throw new InvalidDataException("归档中包含不安全的文件名: " + name);
+                throw new InvalidDataException(L10n.T("归档中包含不安全的文件名: ") + name);
             if (name[name.Length - 1] == '.' || name[name.Length - 1] == ' ')
-                throw new InvalidDataException("文件名不能以空格或点结尾: " + name);
+                throw new InvalidDataException(L10n.T("文件名不能以空格或点结尾: ") + name);
             string stem = name.Split('.')[0].ToUpperInvariant();
             if (WinReserved.Contains(stem))
-                throw new InvalidDataException("归档中包含 Windows 保留文件名: " + name);
+                throw new InvalidDataException(L10n.T("归档中包含 Windows 保留文件名: ") + name);
         }
 
         private byte[] ReadAt(ulong off, int size)
         {
-            Require(off <= (ulong)Size && size <= Size - (long)off, "归档读取范围越界");
+            Require(off <= (ulong)Size && size <= Size - (long)off, L10n.T("归档读取范围越界"));
             _fs.Position = (long)off;
             var b = new byte[size];
             _fs.ReadExactly(b, 0, size);
             return b;
         }
 
-        private void Parse(CancellationToken ct)
+        private void Parse(CancellationToken ct, bool requireUuid)
         {
             Check(ct);
             byte[] sb = ReadAt(0, 0x80);
-            Require(Encoding.ASCII.GetString(sb, 0, 4) == "NUP\u0001", "不是 NUP v1 文件");
+            Require(Encoding.ASCII.GetString(sb, 0, 4) == "NUP\u0001", L10n.T("不是 NUP v1 文件"));
             ushort headerSize = BitConverter.ToUInt16(sb, 4);
             ushort version = BitConverter.ToUInt16(sb, 6);
             ulong tocOff = BitConverter.ToUInt64(sb, 0x08);
@@ -214,30 +214,30 @@ namespace NupEditor
             Uuid = sb.Skip(0x50).Take(0x10).ToArray();
             // TOC 通常紧跟 superblock（tocOff == headerSize），但也可位于文件末尾（tocOff == fileSize - tocSize），
             // SeedSwap 直接按 sb[0x08] 定位，不要求固定为 128。
-            Require(headerSize >= 128 && version >= 1 && sbFlags == 0, "不支持的 NUP superblock");
-            for (int i = 0x60; i < 0x80; i++) Require(sb[i] == 0, "superblock 保留字段非零");
-            Require(fileSize == (ulong)Size && tocSize >= 0x30 && tocSize <= MaxToc, "NUP 大小或 TOC 长度无效");
-            Require(tocOff >= headerSize && tocOff <= fileSize - tocSize, "NUP TOC 偏移无效");
-            Require(BlobOffset % 16 == 0 && BlobOffset >= headerSize && BlobOffset <= fileSize, "NUP blob 偏移无效");
-            Require(pkgCount > 0 && pkgCount <= 4096, "NUP pkg 数量无效");
+            Require(headerSize >= 128 && version >= 1 && sbFlags == 0, L10n.T("不支持的 NUP superblock"));
+            for (int i = 0x60; i < 0x80; i++) Require(sb[i] == 0, L10n.T("superblock 保留字段非零"));
+            Require(fileSize == (ulong)Size && tocSize >= 0x30 && tocSize <= MaxToc, L10n.T("NUP 大小或 TOC 长度无效"));
+            Require(tocOff >= headerSize && tocOff <= fileSize - tocSize, L10n.T("NUP TOC 偏移无效"));
+            Require(BlobOffset % 16 == 0 && BlobOffset >= headerSize && BlobOffset <= fileSize, L10n.T("NUP blob 偏移无效"));
+            Require(pkgCount > 0 && pkgCount <= 4096, L10n.T("NUP pkg 数量无效"));
 
             byte[] toc = ReadAt(tocOff, (int)tocSize);
-            Require(Sha256(toc).SequenceEqual(tocSha), "TOC SHA-256 校验失败");
-            Require(Encoding.ASCII.GetString(toc, 0, 4) == "TOC\u0001", "TOC 魔数无效");
+            Require(Sha256(toc).SequenceEqual(tocSha), L10n.T("TOC SHA-256 校验失败"));
+            Require(Encoding.ASCII.GetString(toc, 0, 4) == "TOC\u0001", L10n.T("TOC 魔数无效"));
             uint readPkgs = BitConverter.ToUInt32(toc, 4);
             uint dirCount = (uint)BitConverter.ToUInt64(toc, 8);
             uint fileCount = (uint)BitConverter.ToUInt64(toc, 16);
             uint poolOff = (uint)BitConverter.ToUInt64(toc, 24);
             uint poolSize = (uint)BitConverter.ToUInt64(toc, 32);
-            Require(BitConverter.ToUInt64(toc, 40) == 0 && readPkgs == pkgCount, "TOC 头无效");
+            Require(BitConverter.ToUInt64(toc, 40) == 0 && readPkgs == pkgCount, L10n.T("TOC 头无效"));
             long arrays = 0x30L + (long)pkgCount * 0x40 + (long)dirCount * 0x18 + (long)fileCount * 0x50;
             Require(arrays <= poolOff && poolOff <= tocSize && poolSize <= tocSize - poolOff &&
-                    (poolOff - arrays) % 4 == 0, "TOC 数组与名称池范围无效");
+                    (poolOff - arrays) % 4 == 0, L10n.T("TOC 数组与名称池范围无效"));
             int slots = (int)((poolOff - arrays) / 4);
             string pool = Encoding.UTF8.GetString(toc, (int)poolOff, (int)poolSize);
             string Name(uint off, uint len, bool root = false)
             {
-                Require(off <= poolSize && len <= poolSize - off, "名称池偏移越界");
+                Require(off <= poolSize && len <= poolSize - off, L10n.T("名称池偏移越界"));
                 string s = pool.Substring((int)off, (int)len);
                 SafeName(s, root);
                 return s;
@@ -256,16 +256,16 @@ namespace NupEditor
                 uint romfs = BitConverter.ToUInt32(toc, r + 0x10);
                 uint ver = BitConverter.ToUInt32(toc, r + 0x14);
                 byte kind = toc[r + 0x18], flags = toc[r + 0x19];
-                Require(BitConverter.ToUInt16(toc, r + 0x1A) == 0 && BitConverter.ToUInt32(toc, r + 0x1C) == 0, "pkg 保留字段非零");
+                Require(BitConverter.ToUInt16(toc, r + 0x1A) == 0 && BitConverter.ToUInt32(toc, r + 0x1C) == 0, L10n.T("pkg 保留字段非零"));
                 ulong metaOff = BitConverter.ToUInt64(toc, r + 0x20);
                 uint metaSize = BitConverter.ToUInt32(toc, r + 0x28);
-                Require(BitConverter.ToUInt64(toc, r + 0x30) == 0, "pkg 保留字段非零");
-                for (int k = 0x38; k < 0x40; k++) Require(toc[r + k] == 0, "pkg 保留字段非零");
-                Require(root < dirCount && (exefs == None || exefs < dirCount) && (romfs == None || romfs < dirCount), "pkg 目录索引无效");
-                Require((metaOff == 0) == (metaSize == 0) && metaSize <= MaxMeta, "pkg meta 范围无效");
+                Require(BitConverter.ToUInt64(toc, r + 0x30) == 0, L10n.T("pkg 保留字段非零"));
+                for (int k = 0x38; k < 0x40; k++) Require(toc[r + k] == 0, L10n.T("pkg 保留字段非零"));
+                Require(root < dirCount && (exefs == None || exefs < dirCount) && (romfs == None || romfs < dirCount), L10n.T("pkg 目录索引无效"));
+                Require((metaOff == 0) == (metaSize == 0) && metaSize <= MaxMeta, L10n.T("pkg meta 范围无效"));
                 if (metaSize > 0)
                 {
-                    Require(metaOff >= BlobOffset && metaSize <= fileSize - metaOff, "pkg meta 越界");
+                    Require(metaOff >= BlobOffset && metaSize <= fileSize - metaOff, L10n.T("pkg meta 越界"));
                     regions.Add((metaOff, metaOff + metaSize, "meta" + i));
                 }
                 var pkg = new ArchivePkg
@@ -277,7 +277,9 @@ namespace NupEditor
                 Packages.Add(pkg);
             }
             ValidatePackages();
-            Require(ComputeUuid(Packages).SequenceEqual(Uuid), "UUID 校验失败");
+            // 只读诊断传入 requireUuid=false，以便 UUID 不符时仍能继续输出目录树/NPDM/NSO/NACP 等完整体检；
+            // 解包、压制、重组等写入路径保持默认严格校验。
+            if (requireUuid) Require(ComputeUuid(Packages).SequenceEqual(Uuid), L10n.T("UUID 校验失败"));
 
             at += (int)pkgCount * 0x40;
             var dirs = new List<(string Name, uint First, uint Count)>();
@@ -286,8 +288,8 @@ namespace NupEditor
                 int r = at + i * 0x18;
                 uint no = BitConverter.ToUInt32(toc, r), nl = BitConverter.ToUInt32(toc, r + 4);
                 uint first = BitConverter.ToUInt32(toc, r + 8), count = BitConverter.ToUInt32(toc, r + 12);
-                Require(BitConverter.ToUInt64(toc, r + 16) == 0, "目录保留字段非零");
-                Require(first <= (uint)slots && count <= (uint)slots - first, "目录子项范围无效");
+                Require(BitConverter.ToUInt64(toc, r + 16) == 0, L10n.T("目录保留字段非零"));
+                Require(first <= (uint)slots && count <= (uint)slots - first, L10n.T("目录子项范围无效"));
                 dirs.Add((Name(no, nl, Packages.Any(p => p.Root == (uint)i)), first, count));
             }
             at += (int)dirCount * 0x18;
@@ -302,22 +304,22 @@ namespace NupEditor
                 ulong stored = BitConverter.ToUInt64(toc, r + 24);
                 byte[] sha = toc.Skip(r + 32).Take(0x20).ToArray();
                 byte codec = toc[r + 64];
-                Require(codec <= 2 && toc[r + 65] == 0 && BitConverter.ToUInt16(toc, r + 66) == 0, "未知 codec 或文件标志");
-                for (int k = r + 68; k < r + 80; k++) Require(toc[k] == 0, "文件保留字段非零");
+                Require(codec <= 2 && toc[r + 65] == 0 && BitConverter.ToUInt16(toc, r + 66) == 0, L10n.T("未知 codec 或文件标志"));
+                for (int k = r + 68; k < r + 80; k++) Require(toc[k] == 0, L10n.T("文件保留字段非零"));
                 if (size == 0)
-                    Require(off == 0 && stored == 0 && codec == 0, "空文件的 extent 无效");
+                    Require(off == 0 && stored == 0 && codec == 0, L10n.T("空文件的 extent 无效"));
                 else
                 {
                     // SeedSwap 不要求文件 extent 16 字节对齐（真实大包中大量 non-16 对齐的合法记录），
                     // 只要求落在 blob 区内且不越界；实际重叠由 regions 统一检查。
                     Require(off >= BlobOffset && stored > 0 && stored <= fileSize - off,
-                        $"文件 extent 越界: i={i} off={off} stored={stored} size={size} blobOff={BlobOffset} fileSize={fileSize}");
-                    Require(codec != 0 || stored == size, "raw 文件长度不符");
+                        L10n.T("文件 extent 越界: i={0} off={1} stored={2} size={3} blobOff={4} fileSize={5}", (i), (off), (stored), (size), (BlobOffset), (fileSize)));
+                    Require(codec != 0 || stored == size, L10n.T("raw 文件长度不符"));
                     var key = (off, off + stored);
                     var props = (size, sha, codec);
                     Require(!extentIds.TryGetValue(key, out var existing) ||
                             (existing.Size == size && existing.Codec == codec && existing.Sha.AsSpan().SequenceEqual(sha)),
-                            "共享 extent 属性冲突");
+                            L10n.T("共享 extent 属性冲突"));
                     if (!extentIds.ContainsKey(key))
                     {
                         extentIds[key] = props;
@@ -330,7 +332,7 @@ namespace NupEditor
             at += (int)fileCount * 0x50;
             regions.Sort((a, b) => a.Start.CompareTo(b.Start));
             for (int i = 1; i < regions.Count; i++)
-                Require(regions[i - 1].End <= regions[i].Start, "归档内 extent / meta / TOC 重叠");
+                Require(regions[i - 1].End <= regions[i].Start, L10n.T("归档内 extent / meta / TOC 重叠"));
 
             var children = new uint[slots];
             for (int i = 0; i < slots; i++) children[i] = BitConverter.ToUInt32(toc, at + i * 4);
@@ -344,7 +346,7 @@ namespace NupEditor
                 var dirPaths = new Dictionary<int, string>();
                 void Walk(int node, string prefix, int depth)
                 {
-                    Require(node < dirCount && usedDirs.Add(node) && depth < 256, "目录树有环、共享目录节点或层级过深");
+                    Require(node < dirCount && usedDirs.Add(node) && depth < 256, L10n.T("目录树有环、共享目录节点或层级过深"));
                     string path = prefix.Length == 0 ? "" : prefix;
                     dirPaths[node] = path;
                     if (prefix.Length > 0) pkg.Directories.Add(prefix);
@@ -354,12 +356,12 @@ namespace NupEditor
                     var seenLabels = new HashSet<string>(StringComparer.Ordinal);
                     for (uint s = first; s < first + count; s++)
                     {
-                        Require(usedSlots.Add((int)s), "目录子项区间重叠");
+                        Require(usedSlots.Add((int)s), L10n.T("目录子项区间重叠"));
                         uint child = children[s];
-                        Require(child < dirCount + fileCount, "子项节点 ID 无效");
+                        Require(child < dirCount + fileCount, L10n.T("子项节点 ID 无效"));
                         string label = child < dirCount ? dirs[(int)child].Name : Files[(int)(child - dirCount)].Name;
                         SafeName(label);
-                        Require(seenLabels.Add(label), "子项名称重复: " + label);
+                        Require(seenLabels.Add(label), L10n.T("子项名称重复: ") + label);
                         string childPath = prefix.Length == 0 ? label : prefix + "/" + label;
                         if (child < dirCount) Walk((int)child, childPath, depth + 1);
                         else
@@ -373,8 +375,8 @@ namespace NupEditor
                     }
                 }
                 Walk((int)pkg.Root, "", 0);
-                if (pkg.Exefs != None) Require(dirPaths.TryGetValue((int)pkg.Exefs, out string e) && e == "exefs", "pkg exefs 目录不符");
-                if (pkg.Romfs != None) Require(dirPaths.TryGetValue((int)pkg.Romfs, out string r) && r == "romfs", "pkg romfs 目录不符");
+                if (pkg.Exefs != None) Require(dirPaths.TryGetValue((int)pkg.Exefs, out string e) && e == "exefs", L10n.T("pkg exefs 目录不符"));
+                if (pkg.Romfs != None) Require(dirPaths.TryGetValue((int)pkg.Romfs, out string r) && r == "romfs", L10n.T("pkg romfs 目录不符"));
             }
             // SeedSwap 只从各 pkg 的 root 遍历目录树，不要求 TOC 中所有 dir/file 节点都被引用，
             // 也不要求 children 数组末尾没有预留空槽；修复/替换 pkg 后留下的旧节点属正常冗余。
@@ -386,7 +388,7 @@ namespace NupEditor
 
         private void ValidatePackages()
         {
-            Require(Packages.Count > 0 && Packages.Count <= 4096, "NUP 需要 1–4096 个 pkg");
+            Require(Packages.Count > 0 && Packages.Count <= 4096, L10n.T("NUP 需要 1–4096 个 pkg"));
             // 不限制 kind=0 只有一个：§8.1 的 S2E 坏包就含有 04...X001 与误标为 04...X000
             // 的两个 kind=0，SeedSwap 按 title_id/exefs 选择 base 与 under；若在此拒绝，
             // 用户连只读诊断和 S2E under 命名空间修复都无法执行。归属仍由下方 AppIdentity 保证。
@@ -394,12 +396,12 @@ namespace NupEditor
             var basePkg = Packages.FirstOrDefault(p => p.Kind == 0);
             foreach (var p in Packages)
             {
-                Require(p.TitleId > 0 && p.Kind < 5, "pkg identity 无效");
-                Require(identities.Add((p.TitleId, p.Version, p.Kind)), "pkg identity 重复");
-                Require(p.Flags <= 1 && (p.Flags == 0 || p.Kind == 1), "pkg flags 无效");
-                Require(p.Kind != 1 || p.Flags == (basePkg == null ? 1 : 0), "update 的 standalone 标志无效");
+                Require(p.TitleId > 0 && p.Kind < 5, L10n.T("pkg identity 无效"));
+                Require(identities.Add((p.TitleId, p.Version, p.Kind)), L10n.T("pkg identity 重复"));
+                Require(p.Flags <= 1 && (p.Flags == 0 || p.Kind == 1), L10n.T("pkg flags 无效"));
+                Require(p.Kind != 1 || p.Flags == (basePkg == null ? 1 : 0), L10n.T("update 的 standalone 标志无效"));
                 if (basePkg != null && (p.Kind == 1 || p.Kind == 2))
-                    Require(AppIdentity(p.TitleId) == AppIdentity(basePkg.TitleId), "update/DLC 与 base 不属于同一游戏");
+                    Require(AppIdentity(p.TitleId) == AppIdentity(basePkg.TitleId), L10n.T("update/DLC 与 base 不属于同一游戏"));
             }
         }
 
@@ -435,7 +437,7 @@ namespace NupEditor
                 ushort t = BitConverter.ToUInt16(mb, o);
                 ushort res = BitConverter.ToUInt16(mb, o + 2);
                 uint sz = BitConverter.ToUInt32(mb, o + 4);
-                Require(res == 0 && sz <= mb.Length - o - 8, "pkg meta TLV 损坏 @" + o);
+                Require(res == 0 && sz <= mb.Length - o - 8, L10n.T("pkg meta TLV 损坏 @") + o);
                 if (t == 0 && sz == 0) break;
                 list.Add(new Tlv(t, mb.Skip(o + 8).Take((int)sz).ToArray()));
                 o += 8 + (int)sz;
@@ -474,7 +476,7 @@ namespace NupEditor
                 catch { slice.Dispose(); throw; }
             }
             slice.Dispose();
-            Require(f.Stored <= MaxLz4Blob, "LZ4 extent 超过 1 GiB 缓存上限");
+            Require(f.Stored <= MaxLz4Blob, L10n.T("LZ4 extent 超过 1 GiB 缓存上限"));
             byte[] compressed = ReadAt(f.Offset, (int)f.Stored);
             byte[] raw = Lz4Decoder.DecompressRecord(compressed, (int)f.Size);
             return new MemoryStream(raw, false);
@@ -493,12 +495,12 @@ namespace NupEditor
             {
                 Check(ct);
                 total += n;
-                Require(total <= (long)f.Size, $"文件解压后超过声明大小: {f.Name}");
+                Require(total <= (long)f.Size, L10n.T("文件解压后超过声明大小: {0}", (f.Name)));
                 sha.AppendData(buf, 0, n);
                 destination.Write(buf, 0, n);
             }
             Require(total == (long)f.Size && sha.GetHashAndReset().SequenceEqual(f.Sha),
-                $"文件 SHA-256 或大小校验失败: {f.Name}");
+                L10n.T("文件 SHA-256 或大小校验失败: {0}", (f.Name)));
             return total;
         }
 
@@ -514,9 +516,9 @@ namespace NupEditor
                 if (!seen.Add(key)) { done += (long)f.Size; continue; }
                 CopyFileTo(f.Index, Stream.Null, ct);
                 done += (long)f.Size;
-                Report(progress, 80 + (int)(19.0 * done / Math.Max(1, UncompressedTotal)), "全量校验", f.Name);
+                Report(progress, 80 + (int)(19.0 * done / Math.Max(1, UncompressedTotal)), L10n.T("全量校验"), f.Name);
             }
-            Report(progress, 99, "全量校验", "校验完成");
+            Report(progress, 99, L10n.T("全量校验"), L10n.T("校验完成"));
         }
 
         private static void Report(IProgress<ArchiveProgress> progress, int pct, string stage, string detail = null)
@@ -530,20 +532,20 @@ namespace NupEditor
         {
             opt ??= new ExtractOptions();
             string fullOut = System.IO.Path.GetFullPath(outDir);
-            Require(!Directory.Exists(fullOut), "目标文件夹已存在，解包不会覆盖已有文件");
+            Require(!Directory.Exists(fullOut), L10n.T("目标文件夹已存在，解包不会覆盖已有文件"));
             string parent = System.IO.Path.GetDirectoryName(fullOut);
             Directory.CreateDirectory(parent);
             string stage = System.IO.Path.Combine(parent, "." + System.IO.Path.GetFileName(fullOut) + ".partial-" + Guid.NewGuid().ToString("N").Substring(0, 10));
             try
             {
-                Report(progress, 1, "解析 NUP 结构", nupPath);
+                Report(progress, 1, L10n.T("解析 NUP 结构"), nupPath);
                 using var ar = Open(nupPath, ct);
                 var selected = opt.PackageIndexes ?? Enumerable.Range(0, ar.Packages.Count).ToList();
                 Require(selected.Count > 0 && selected.Distinct().Count() == selected.Count &&
-                        selected.All(i => i >= 0 && i < ar.Packages.Count), "pkg 选择无效");
+                        selected.All(i => i >= 0 && i < ar.Packages.Count), L10n.T("pkg 选择无效"));
                 var chosen = selected.Select(i => ar.Packages[i]).ToList();
                 Require(chosen.Select(p => p.FolderPath).Distinct(StringComparer.OrdinalIgnoreCase).Count() == chosen.Count,
-                    "选中的 pkg 解包路径冲突");
+                    L10n.T("选中的 pkg 解包路径冲突"));
 
                 long total = 0;
                 foreach (var p in chosen)
@@ -568,7 +570,7 @@ namespace NupEditor
                     foreach (string item in pkg.Directories.Concat(pkg.Files.Keys))
                     {
                         foreach (string part in item.Split('/')) SafeName(part);
-                        Require(collisions.Add(item), "大小写冲突的路径无法解压: " + item);
+                        Require(collisions.Add(item), L10n.T("大小写冲突的路径无法解压: ") + item);
                     }
                     foreach (string dir in pkg.Directories.OrderBy(x => x.Length))
                     {
@@ -587,7 +589,7 @@ namespace NupEditor
                             outFile.Flush(true);
                             done += written;
                             fileCount++;
-                            Report(progress, 2 + (int)(95.0 * done / Math.Max(1, total)), "解包并校验文件",
+                            Report(progress, 2 + (int)(95.0 * done / Math.Max(1, total)), L10n.T("解包并校验文件"),
                                 $"{rel}/{kv.Key} ({written / (1024.0 * 1024):F1} MiB)");
                         }
                     }
@@ -611,18 +613,18 @@ namespace NupEditor
                 File.WriteAllText(System.IO.Path.Combine(stage, "nup-manifest.json"), manifestJson, new UTF8Encoding(false));
                 Directory.Move(stage, fullOut);
                 stage = null;
-                Report(progress, 100, "解包完成", fullOut);
+                Report(progress, 100, L10n.T("解包完成"), fullOut);
                 return new ArchiveResult
                 {
                     OutputPath = fullOut, Size = total, SourceSize = total,
                     Packages = chosen.Count, Files = fileCount,
                     Lines = new List<string>
                     {
-                        "══ 解包完成 ══",
-                        $"输出文件夹: {fullOut}",
-                        $"pkg 数: {chosen.Count}  文件数: {fileCount}  解压总量: {total:N0} 字节 ({total / (1024.0 * 1024 * 1024):F2} GB)",
-                        "逐文件 SHA-256 校验通过；nup-manifest.json 已保存全部 meta TLV。",
-                        "OK — 已完成，源文件只读未改动",
+                        L10n.T("══ 解包完成 ══"),
+                        L10n.T("输出文件夹: {0}", (fullOut)),
+                        L10n.T("pkg 数: {0}  文件数: {1}  解压总量: {2} 字节 ({3} GB)", (chosen.Count), (fileCount), L10n.Fmt((total), "N0"), L10n.Fmt((total / (1024.0 * 1024 * 1024)), "F2")),
+                        L10n.T("逐文件 SHA-256 校验通过；nup-manifest.json 已保存全部 meta TLV。"),
+                        L10n.T("OK — 已完成，源文件只读未改动"),
                     },
                 };
             }
@@ -653,25 +655,25 @@ namespace NupEditor
             IProgress<ArchiveProgress> progress = null, CancellationToken ct = default)
         {
             opt ??= new PackOptions();
-            Require(opt.Level == 1 || opt.Level == 3 || opt.Level == 9, "压缩档位只能是 1 / 3 / 9");
+            Require(opt.Level == 1 || opt.Level == 3 || opt.Level == 9, L10n.T("压缩档位只能是 1 / 3 / 9"));
             string fullIn = System.IO.Path.GetFullPath(folder);
             string fullOut = System.IO.Path.GetFullPath(outputNup);
-            Require(Directory.Exists(fullIn), "源文件夹不存在: " + fullIn);
-            Require(fullOut.EndsWith(".nup", StringComparison.OrdinalIgnoreCase), "输出文件必须以 .nup 结尾");
-            Require(!File.Exists(fullOut), "输出文件已存在，压制不会覆盖已有文件");
+            Require(Directory.Exists(fullIn), L10n.T("源文件夹不存在: ") + fullIn);
+            Require(fullOut.EndsWith(".nup", StringComparison.OrdinalIgnoreCase), L10n.T("输出文件必须以 .nup 结尾"));
+            Require(!File.Exists(fullOut), L10n.T("输出文件已存在，压制不会覆盖已有文件"));
             string outParent = System.IO.Path.GetDirectoryName(fullOut);
             Directory.CreateDirectory(outParent);
             string temp = System.IO.Path.Combine(outParent, "." + System.IO.Path.GetFileName(fullOut) + ".partial-" + Guid.NewGuid().ToString("N").Substring(0, 10));
 
             try
             {
-                Report(progress, 1, "扫描文件夹", fullIn);
+                Report(progress, 1, L10n.T("扫描文件夹"), fullIn);
                 var pkgSpecs = new List<PkgSpec>(opt.PkgSpecsOverride ?? ReadFolderPackages(fullIn));
-                Require(pkgSpecs.Count > 0, "未找到可压制的 pkg 文件夹（base / updates/<ver> / dlc/<tid>/<ver>）");
+                Require(pkgSpecs.Count > 0, L10n.T("未找到可压制的 pkg 文件夹（base / updates/<ver> / dlc/<tid>/<ver>）"));
                 if (opt.HomeDirectOrder)
                 {
                     pkgSpecs = OrderForHomeDirect(pkgSpecs);
-                    Report(progress, 1, "直装优先规划", "按 HOME 顺序排列 pkg，禁止跨 title 共享 extent");
+                    Report(progress, 1, L10n.T("直装优先规划"), L10n.T("按 HOME 顺序排列 pkg，禁止跨 title 共享 extent"));
                 }
 
                 // 构造目录树与名称池
@@ -714,10 +716,10 @@ namespace NupEditor
                     {
                         Check(ct);
                         read += n;
-                        Require(read <= (long)size, "源文件在压制期间变大: " + fullPath);
+                        Require(read <= (long)size, L10n.T("源文件在压制期间变大: ") + fullPath);
                         yield return (buf, n);
                     }
-                    Require(read == (long)size, "源文件在压制期间变小: " + fullPath);
+                    Require(read == (long)size, L10n.T("源文件在压制期间变小: ") + fullPath);
                 }
 
                 for (int pi = 0; pi < pkgSpecs.Count; pi++)
@@ -725,7 +727,7 @@ namespace NupEditor
                     Check(ct);
                     var spec = pkgSpecs[pi];
                     string pkgDir = System.IO.Path.Combine(fullIn, spec.Rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
-                    Require(Directory.Exists(pkgDir), "pkg 文件夹不存在: " + spec.Rel);
+                    Require(Directory.Exists(pkgDir), L10n.T("pkg 文件夹不存在: ") + spec.Rel);
                     var tree = new Node { IsDir = true };
                     foreach (string d in Directory.EnumerateDirectories(pkgDir, "*", SearchOption.AllDirectories))
                     {
@@ -740,7 +742,7 @@ namespace NupEditor
                         foreach (string part in parts) SafeName(part);
                         var node = tree;
                         for (int k = 0; k < parts.Length - 1; k++) node = node.GetOrAdd(parts[k], true);
-                        Require(!node.Children.ContainsKey(parts[parts.Length - 1]), "文件/目录重名: " + rel);
+                        Require(!node.Children.ContainsKey(parts[parts.Length - 1]), L10n.T("文件/目录重名: ") + rel);
                         var mem = MemOf(f);
                         node.Children[parts[parts.Length - 1]] = new Node
                         {
@@ -750,19 +752,19 @@ namespace NupEditor
                     }
                     roots.Add(Visit(tree, "", Intern, dirs, files, children, pi, ct));
                     spec.MetaBytes = PackTlvs(spec.Tlvs);
-                    Require(spec.MetaBytes.Length <= MaxMeta, "pkg meta 超过 32 MiB");
+                    Require(spec.MetaBytes.Length <= MaxMeta, L10n.T("pkg meta 超过 32 MiB"));
                 }
                 // 目录总数为最终值后，再把文件子节点标记映射到 dirs.Count + fileIndex
                 for (int k = 0; k < children.Count; k++)
                     if ((children[k] & FileFlag) != 0)
                         children[k] = (uint)dirs.Count + (children[k] & ~FileFlag);
-                Require((ulong)(dirs.Count + files.Count) < None, "节点数量超出上限");
+                Require((ulong)(dirs.Count + files.Count) < None, L10n.T("节点数量超出上限"));
                 long poolOff = 0x30L + (long)pkgSpecs.Count * 0x40 + (long)dirs.Count * 0x18 + (long)files.Count * 0x50 + (long)children.Count * 4;
                 int tocSize = (int)Align(poolOff + pool.Length);
-                Require(tocSize <= MaxToc, "TOC 超过 256 MiB");
+                Require(tocSize <= MaxToc, L10n.T("TOC 超过 256 MiB"));
                 ulong blobOff = Align(128UL + (ulong)tocSize);
                 ulong totalRaw = (ulong)files.Sum(f => (long)f.Size);
-                Require(blobOff + totalRaw <= ulong.MaxValue, "归档大小超过 64 位上限");
+                Require(blobOff + totalRaw <= ulong.MaxValue, L10n.T("归档大小超过 64 位上限"));
                 CheckFreeSpace(outParent, (long)totalRaw + (long)blobOff + (32L << 20));
                 int duplicates = 0;
                 bool homeDirect = opt.HomeDirectOrder;
@@ -771,8 +773,8 @@ namespace NupEditor
                 if (homeDirect)
                 {
                     var dry = CheckHomeDirectPlan(fullIn, pkgSpecs, files);
-                    Require(dry.Ok, "直装优先规划未通过 HOME 单调预检：" + dry.Reason);
-                    Report(progress, 2, "直装优先规划", dry.Summary);
+                    Require(dry.Ok, L10n.T("直装优先规划未通过 HOME 单调预检：") + dry.Reason);
+                    Report(progress, 2, L10n.T("直装优先规划"), dry.Summary);
                 }
 
                 using (var outFile = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, Block))
@@ -800,7 +802,7 @@ namespace NupEditor
                         if (entry.Size > 0 && prefixes.Contains(fkey))
                         {
                             fullSha = memEntry != null ? SHA256.HashData(memEntry)
-                                : FullSha(entry.FullPath, ct, bytes => Report(progress, 3 + (int)(76.0 * (done + bytes) / Math.Max(1, (long)totalRaw)), "校验重复文件", entry.FullPath));
+                                : FullSha(entry.FullPath, ct, bytes => Report(progress, 3 + (int)(76.0 * (done + bytes) / Math.Max(1, (long)totalRaw)), L10n.T("校验重复文件"), entry.FullPath));
                             bool hit = homeDirect
                                 ? seenPkg.TryGetValue((entry.PkgIndex, fullSha, entry.Size), out var ext)
                                 : seen.TryGetValue((fullSha, entry.Size), out ext);
@@ -842,7 +844,7 @@ namespace NupEditor
                                     try { cs.Write(buf, 0, n); }
                                     catch (ZstdException) { failed = true; }
                                     if (failed) break;
-                                    Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), "压缩文件", entry.FullPath);
+                                    Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), L10n.T("压缩文件"), entry.FullPath);
                                     if (outFile.Position - (long)start >= (long)entry.Size) { failed = true; break; }
                                 }
                                 if (!failed)
@@ -858,12 +860,12 @@ namespace NupEditor
                                 read += n;
                                 sha.AppendData(buf, 0, n);
                                 outFile.Write(buf, 0, n);
-                                Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), "存储文件", entry.FullPath);
+                                Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), L10n.T("存储文件"), entry.FullPath);
                             }
                         }
-                        Require(read == (long)entry.Size, "源文件在压制期间变小: " + entry.FullPath);
+                        Require(read == (long)entry.Size, L10n.T("源文件在压制期间变小: ") + entry.FullPath);
                         byte[] digest = sha.GetHashAndReset();
-                        if (fullSha != null) Require(digest.SequenceEqual(fullSha), "源文件在重复校验后发生变化: " + entry.FullPath);
+                        if (fullSha != null) Require(digest.SequenceEqual(fullSha), L10n.T("源文件在重复校验后发生变化: ") + entry.FullPath);
                         ulong stored = (ulong)(outFile.Position - (long)start);
                         byte codec = useZstd && !failed && stored < entry.Size ? (byte)1 : (byte)0;
                         if (codec == 0)
@@ -873,7 +875,7 @@ namespace NupEditor
                             foreach (var (buf, n) in Chunks(entry.FullPath, entry.Size))
                             {
                                 outFile.Write(buf, 0, n);
-                                Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), "回退 raw 存储", entry.FullPath);
+                                Report(progress, 3 + (int)(76.0 * (done + read) / Math.Max(1, (long)totalRaw)), L10n.T("回退 raw 存储"), entry.FullPath);
                             }
                             stored = entry.Size;
                         }
@@ -902,7 +904,7 @@ namespace NupEditor
                     outFile.Flush(true);
                 }
 
-                Report(progress, 80, "复验压制结果", temp);
+                Report(progress, 80, L10n.T("复验压制结果"), temp);
                 if (opt.Verify)
                 {
                     using var check = Open(temp, ct);
@@ -913,32 +915,32 @@ namespace NupEditor
                 long homeMaxGap = 0;
                 if (homeDirect)
                 {
-                    Report(progress, 90, "直装优先复验", "检查 HOME 单调预检");
+                    Report(progress, 90, L10n.T("直装优先复验"), L10n.T("检查 HOME 单调预检"));
                     var est = NupHomeOrder.Estimate(temp, ct);
                     homeBackwards = est.OriginalBackwards;
                     homeMaxGap = est.OriginalMaxGap;
                     Require(est.OriginalMonotonic || est.TitleCount <= 1,
-                        $"直装优先复验失败：输出未通过 HOME 单调预检（backwards={est.OriginalBackwards}, max_gap={est.OriginalMaxGap}）");
+                        L10n.T("直装优先复验失败：输出未通过 HOME 单调预检（backwards={0}, max_gap={1}）", (est.OriginalBackwards), (est.OriginalMaxGap)));
                     homeDirectVerified = true;
                 }
                 Check(ct);
                 File.Move(temp, fullOut);
                 temp = null;
-                Report(progress, 100, "压制完成", fullOut);
+                Report(progress, 100, L10n.T("压制完成"), fullOut);
                 var lines = new List<string>
                 {
-                    "══ 压制完成 ══",
-                    $"输出文件: {fullOut}",
-                    $"大小: {new FileInfo(fullOut).Length:N0} 字节  原始总量: {totalRaw:N0} 字节",
-                    $"pkg 数: {pkgSpecs.Count}  文件数: {files.Count}  去重跳过: {duplicates}",
+                    L10n.T("══ 压制完成 ══"),
+                    L10n.T("输出文件: {0}", (fullOut)),
+                    L10n.T("大小: {0} 字节  原始总量: {1} 字节", L10n.Fmt((new FileInfo(fullOut).Length), "N0"), L10n.Fmt((totalRaw), "N0")),
+                    L10n.T("pkg 数: {0}  文件数: {1}  去重跳过: {2}", (pkgSpecs.Count), (files.Count), (duplicates)),
                 };
                 if (homeDirect)
                 {
-                    lines.Add($"重组策略（减少主机空间占用）：按 HOME 顺序排列 pkg，展开跨 title 共享 {expandedFiles} 个文件（多占 {expandedBytes:N0} 字节）");
-                    lines.Add($"HOME 单调预检 PASS（backwards={homeBackwards}, max_gap={homeMaxGap}）— SeedSwap 可直接串流安装，不走 RomFS 回退");
+                    lines.Add(L10n.T("重组策略（减少主机空间占用）：按 HOME 顺序排列 pkg，展开跨 title 共享 {0} 个文件（多占 {1} 字节）", (expandedFiles), L10n.Fmt((expandedBytes), "N0")));
+                    lines.Add(L10n.T("HOME 单调预检 PASS（backwards={0}, max_gap={1}）— SeedSwap 可直接串流安装，不走 RomFS 回退", (homeBackwards), (homeMaxGap)));
                 }
-                lines.Add(opt.Verify ? "全量 SHA-256 与 TOC / UUID 复验通过" : "已跳过全量复验");
-                lines.Add("OK — 已完成，源文件夹未改动");
+                lines.Add(opt.Verify ? L10n.T("全量 SHA-256 与 TOC / UUID 复验通过") : L10n.T("已跳过全量复验"));
+                lines.Add(L10n.T("OK — 已完成，源文件夹未改动"));
                 return new ArchiveResult
                 {
                     OutputPath = fullOut, Size = new FileInfo(fullOut).Length, SourceSize = (long)totalRaw,
@@ -1011,8 +1013,8 @@ namespace NupEditor
                 rows.Add($"pkg{pi}[{specs[pi].Kind}] {specs[pi].Rel}");
             }
             bool ok = backwards == 0 && maxGap <= OrderedGap;
-            return (ok, $"backwards={backwards}, max_gap={maxGap} (上限 {OrderedGap})",
-                $"HOME 规划顺序: {string.Join(" → ", rows)}；预检 backwards={backwards} max_gap={maxGap}");
+            return (ok, L10n.T("backwards={0}, max_gap={1} (上限 {2})", (backwards), (maxGap), (OrderedGap)),
+                L10n.T("HOME 规划顺序: {0}；预检 backwards={1} max_gap={2}", (string.Join(" → ", rows)), (backwards), (maxGap)));
         }
 
         // 压制前只读预分析：按默认压制规则（pkg 顺序 + 字典序 + 跨 pkg SHA 去重）
@@ -1023,7 +1025,7 @@ namespace NupEditor
         {
             opt ??= new PackOptions();
             string fullIn = System.IO.Path.GetFullPath(folder);
-            Require(Directory.Exists(fullIn), "源文件夹不存在: " + folder);
+            Require(Directory.Exists(fullIn), L10n.T("源文件夹不存在: ") + folder);
             var specs = new List<PkgSpec>(opt.PkgSpecsOverride ?? ReadFolderPackages(fullIn));
             var homeOrder = OrderForHomeDirect(specs);
             var origIndex = new Dictionary<PkgSpec, int>();
@@ -1143,8 +1145,8 @@ namespace NupEditor
             bool monotonic = backwards == 0 && maxGap <= OrderedGap;
             bool needsReorder = homeOrder.Count > 1 && !monotonic;
             string summary = needsReorder
-                ? $"【分析】当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间；进行游戏文件重组优化后，可通过seedswap串流安装，不占用额外空间。预计重组会使游戏文件变大约 {(expandUpper >= 1_000_000_000 ? $"{expandUpper / 1e9:F2} GB" : $"{expandUpper / 1e6:F1} MB")}（按原始大小估算，实际压缩后可能略小）。"
-                : "【分析】当前游戏可通过seedswap串流安装，不需要进行游戏文件重组优化。";
+                ? L10n.T("【分析】当前游戏如果采用默认压制策略，会在使用seedswap安装时占用主机双倍存储空间；进行游戏文件重组优化后，可通过seedswap串流安装，不占用额外空间。预计重组会使游戏文件变大约 {0}（按原始大小估算，实际压缩后可能略小）。", ((expandUpper >= 1_000_000_000 ? $"{expandUpper / 1e9:F2} GB" : $"{expandUpper / 1e6:F1} MB")))
+                : L10n.T("【分析】当前游戏可通过seedswap串流安装，不需要进行游戏文件重组优化。");
             return new HomeDirectPreview
             {
                 NeedsReorder = needsReorder, Monotonic = monotonic, Packages = specs.Count,
@@ -1265,7 +1267,7 @@ namespace NupEditor
                     n = new Node { IsDir = isDir };
                     Children[name] = n;
                 }
-                Require(n.IsDir == isDir, "文件与目录路径冲突: " + name);
+                Require(n.IsDir == isDir, L10n.T("文件与目录路径冲突: ") + name);
                 return n;
             }
         }
@@ -1338,7 +1340,7 @@ namespace NupEditor
             {
                 var drive = new DriveInfo(System.IO.Path.GetPathRoot(System.IO.Path.GetFullPath(dir)));
                 if (drive.IsReady && drive.AvailableFreeSpace < needed)
-                    throw new InvalidOperationException($"磁盘空间不足：需要约 {needed / (1024.0 * 1024 * 1024):F1} GB，可用 {drive.AvailableFreeSpace / (1024.0 * 1024 * 1024):F1} GB");
+                    throw new InvalidOperationException(L10n.T("磁盘空间不足：需要约 {0} GB，可用 {1} GB", L10n.Fmt((needed / (1024.0 * 1024 * 1024)), "F1"), L10n.Fmt((drive.AvailableFreeSpace / (1024.0 * 1024 * 1024)), "F1")));
             }
             catch (ArgumentException) { }
         }
@@ -1512,10 +1514,10 @@ namespace NupEditor
         private static byte[] DecompressLz4B(byte[] blob, int outSize)
         {
             if (blob.Length < 0x18 || BitConverter.ToUInt32(blob, 4) != 0x10)
-                throw new InvalidDataException("LZ4B 头无效");
+                throw new InvalidDataException(L10n.T("LZ4B 头无效"));
             ulong count = BitConverter.ToUInt64(blob, 8);
             if (count == 0 || 0x10 + 8 * (count + 1) > (ulong)blob.Length)
-                throw new InvalidDataException("LZ4B 块数量无效: " + count);
+                throw new InvalidDataException(L10n.T("LZ4B 块数量无效: ") + count);
             var dst = new byte[outSize];
             int written = 0;
             for (ulong i = 0; i < count; i++)
@@ -1524,7 +1526,7 @@ namespace NupEditor
                 ulong end = BitConverter.ToUInt64(blob, 0x10 + (int)((i + 1) * 8));
                 int want = Math.Min(Lz4bBlock, outSize - written);
                 if (want <= 0) break;
-                if (end < start || end > (ulong)blob.Length) throw new InvalidDataException("LZ4B 块偏移越界");
+                if (end < start || end > (ulong)blob.Length) throw new InvalidDataException(L10n.T("LZ4B 块偏移越界"));
                 int len = (int)(end - start);
                 if (len >= want)
                 {
@@ -1539,7 +1541,7 @@ namespace NupEditor
                 }
                 written += want;
             }
-            if (written != outSize) throw new InvalidDataException($"LZ4B 解码 {written} / {outSize} 字节");
+            if (written != outSize) throw new InvalidDataException(L10n.T("LZ4B 解码 {0} / {1} 字节", (written), (outSize)));
             return dst;
         }
 
@@ -1555,37 +1557,37 @@ namespace NupEditor
                 {
                     while (true)
                     {
-                        if (ip >= src.Length) throw new InvalidDataException("LZ4 字面量长度截断");
+                        if (ip >= src.Length) throw new InvalidDataException(L10n.T("LZ4 字面量长度截断"));
                         byte b = src[ip++];
                         lit += b;
                         if (b != 255) break;
                     }
                 }
-                if (lit > src.Length - ip || lit > outSize - op) throw new InvalidDataException("LZ4 字面量越界");
+                if (lit > src.Length - ip || lit > outSize - op) throw new InvalidDataException(L10n.T("LZ4 字面量越界"));
                 Array.Copy(src, ip, dst, op, lit);
                 ip += lit; op += lit;
                 if (ip >= src.Length || op >= outSize) break;
-                if (ip + 2 > src.Length) throw new InvalidDataException("LZ4 匹配偏移截断");
+                if (ip + 2 > src.Length) throw new InvalidDataException(L10n.T("LZ4 匹配偏移截断"));
                 int off = src[ip] | (src[ip + 1] << 8);
                 ip += 2;
-                if (off == 0 || off > op) throw new InvalidDataException("LZ4 匹配偏移无效: " + off);
+                if (off == 0 || off > op) throw new InvalidDataException(L10n.T("LZ4 匹配偏移无效: ") + off);
                 int ml = (token & 0x0F) + 4;
                 if ((token & 0x0F) == 15)
                 {
                     while (true)
                     {
-                        if (ip >= src.Length) throw new InvalidDataException("LZ4 匹配长度截断");
+                        if (ip >= src.Length) throw new InvalidDataException(L10n.T("LZ4 匹配长度截断"));
                         byte b = src[ip++];
                         ml += b;
                         if (b != 255) break;
                     }
                 }
-                if (ml > outSize - op) throw new InvalidDataException("LZ4 匹配长度越界");
+                if (ml > outSize - op) throw new InvalidDataException(L10n.T("LZ4 匹配长度越界"));
                 int match = op - off;
                 for (int k = 0; k < ml; k++) dst[op + k] = dst[match + k];
                 op += ml;
             }
-            if (op != outSize) throw new InvalidDataException($"LZ4 块解码 {op} / {outSize} 字节");
+            if (op != outSize) throw new InvalidDataException(L10n.T("LZ4 块解码 {0} / {1} 字节", (op), (outSize)));
             return dst;
         }
     }

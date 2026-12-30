@@ -346,7 +346,7 @@ class Program
                         float got = ((System.Windows.Forms.RowStyle)F(name)).Height;
                         if (got != want) throw new Exception($"{name}.Height 期望 {want}，实际 {got}");
                     }
-                    if (f.Text != "NUP 管理器 v1.0.4  2026-12-29") throw new Exception("程序标题应为「NUP 管理器 v1.0.4  2026-12-29」，实际: " + f.Text);
+                    if (f.Text != "NUP 管理器 v1.0.5  2026-12-30") throw new Exception("程序标题应为「NUP 管理器 v1.0.5  2026-12-30」，实际: " + f.Text);
                     var topTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("tabs", flags).GetValue(f);
                     var subTabs = (System.Windows.Forms.TabControl)typeof(Form1).GetField("editTabs", flags).GetValue(f);
                     var basicStack = (System.Windows.Forms.TableLayoutPanel)subTabs.TabPages[0].Controls[0];
@@ -511,7 +511,7 @@ class Program
                         ((System.Windows.Forms.Button)F("btnDiagReplacePreview")).Enabled ||
                         ((System.Windows.Forms.Button)F("btnDiagReplaceRun")).Enabled)
                         throw new Exception("游戏诊断与修复顶层页初始按钮状态不正确（未诊断时修复按钮应禁用）");
-                    if (!((System.Windows.Forms.TextBox)F("txtDiagReport")).ReadOnly)
+                    if (!((System.Windows.Forms.TextBoxBase)F("txtDiagReport")).ReadOnly)
                         throw new Exception("诊断报告框应为只读");
                     foreach (string logName in new[] { "txtLog", "txtArcLog", "txtDiagReport", "txtOrderReport" })
                     {
@@ -542,11 +542,26 @@ class Program
                             throw new Exception("结论行应加粗显示");
                         if (ord.SelectionColor.ToArgb() == ord.ForeColor.ToArgb())
                             throw new Exception("结论行应着色以区别于普通日志");
+                        // 凡建议用户处理（HOME 顺序重组 / TOC 前置标准化）均橘色醒目；仅「不需要文件重组」为绿色。
+                        int warnPos = ord.Text.IndexOf("【结论】建议进行游戏文件重组", StringComparison.Ordinal);
+                        ord.Select(warnPos, 4);
+                        if (ord.SelectionColor.ToArgb() != System.Drawing.Color.FromArgb(255, 184, 92).ToArgb())
+                            throw new Exception("建议重组结论应为橘色醒目显示，实际 " + ord.SelectionColor);
+                        appendOrderMi.Invoke(f, new object[] { "【结论】建议重组以将 TOC 前置到标准位置" });
+                        warnPos = ord.Text.IndexOf("【结论】建议重组以将 TOC 前置到标准位置", StringComparison.Ordinal);
+                        ord.Select(warnPos, 4);
+                        if (ord.SelectionColor.ToArgb() != System.Drawing.Color.FromArgb(255, 184, 92).ToArgb())
+                            throw new Exception("建议 TOC 标准化结论应为橘色醒目显示，实际 " + ord.SelectionColor);
+                        appendOrderMi.Invoke(f, new object[] { "【结论】不需要文件重组" });
+                        int okPos = ord.Text.IndexOf("【结论】不需要文件重组", StringComparison.Ordinal);
+                        ord.Select(okPos, 4);
+                        if (ord.SelectionColor.ToArgb() != System.Drawing.Color.FromArgb(110, 224, 140).ToArgb())
+                            throw new Exception("不需要关注的结论应为绿色，实际 " + ord.SelectionColor);
                     }
                     // 自动折行 + 统一不缩进 + 无选区蓝条：不插入固定宽度的硬换行，窗口缩放时重排不错乱
                     var appendMi = typeof(Form1).GetMethod("AppendWrapped",
                         System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-                    var report = (System.Windows.Forms.TextBox)F("txtDiagReport");
+                    var report = (System.Windows.Forms.TextBoxBase)F("txtDiagReport");
                     string longDetail = "HOME 可能显示空白或回退异常；请切到「信息修改/压制nup」→「语言 / 掩码」子页修正：若首页尚未打开此 NUP，先在「基础信息」页打开同一个文件，再补齐上述语言的名称或取消勾选对应支持语言位，最后另存为新文件（诊断页只读，不会自动改写）";
                     appendMi.Invoke(null, new object[] { report, "  [✗ FAIL] 已声明支持但名称为空: ja、fr、de\r\n" + new string(' ', 12) + longDetail + "\r\n" });
                     string[] logical = report.Text.Replace("\r\n", "\n").Replace("\r", "\n")
@@ -560,6 +575,65 @@ class Program
                     if (report.SelectionLength != 0 || report.SelectionStart != report.TextLength)
                         throw new Exception("追加日志后不应选中文本（避免选区蓝条晃动），光标应停在末尾");
                     report.Clear();
+                    // 诊断报告按行着色：FAIL 红、WARN 橘黄，详情行继承所属级别
+                    {
+                        var appendDiagColorMi = typeof(Form1).GetMethod("AppendDiagColored",
+                            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                        appendDiagColorMi.Invoke(f, new object[] {
+                            "  [· INFO] 普通行\r\n  [✗ FAIL] 错误行\r\n            错误详情\r\n  [! WARN] 警告行\r\n            警告详情\r\n  [· INFO] 结论行\r\n            ▶ 本页有可用修复：提示行\r\n" });
+                        var dr = (System.Windows.Forms.RichTextBox)F("txtDiagReport");
+                        if (dr.SelectionLength != 0 || dr.SelectionStart != dr.TextLength)
+                            throw new Exception("着色输出后不应选中文本（避免选区蓝条晃动）");
+                        dr.Select(dr.Text.IndexOf("错误行", StringComparison.Ordinal), 3);
+                        var failFg = dr.SelectionColor; var failBg = dr.SelectionBackColor;
+                        if (!(failFg.R > 200 && failFg.G < 150 && failFg.B < 150 && failBg.R > failBg.G))
+                            throw new Exception("FAIL 行应为红色前景 + 暗红底色，实际 " + failFg);
+                        dr.Select(dr.Text.IndexOf("错误详情", StringComparison.Ordinal), 3);
+                        if (dr.SelectionBackColor.ToArgb() != failBg.ToArgb())
+                            throw new Exception("FAIL 详情行应继承红色底色");
+                        dr.Select(dr.Text.IndexOf("警告行", StringComparison.Ordinal), 3);
+                        var warnFg = dr.SelectionColor; var warnBg = dr.SelectionBackColor;
+                        if (!(warnFg.R > 200 && warnFg.G > 150 && warnFg.B < 150 && warnBg.R > warnBg.B))
+                            throw new Exception("WARN 行应为橘黄色前景 + 暖棕底色，实际 " + warnFg);
+                        dr.Select(dr.Text.IndexOf("警告详情", StringComparison.Ordinal), 3);
+                        if (dr.SelectionBackColor.ToArgb() != warnBg.ToArgb())
+                            throw new Exception("WARN 详情行应继承橘黄色底色");
+                        dr.Select(dr.Text.IndexOf("普通行", StringComparison.Ordinal), 3);
+                        if (dr.SelectionColor.ToArgb() == failFg.ToArgb() || dr.SelectionColor.ToArgb() == warnFg.ToArgb())
+                            throw new Exception("普通行不应着色为 FAIL/WARN 颜色");
+                        dr.Select(dr.Text.IndexOf("提示行", StringComparison.Ordinal), 3);
+                        if (dr.SelectionColor.ToArgb() != warnFg.ToArgb() || dr.SelectionBackColor.ToArgb() != warnBg.ToArgb())
+                            throw new Exception("▶ 修复提示行应为橘色醒目显示，实际 " + dr.SelectionColor);
+                        dr.Clear();
+                        // 结论段主行按健康度三分并加粗醒目：无故障绿 / 仅非故障提示橘 / 影响运行的错误红
+                        appendDiagColorMi.Invoke(f, new object[] { "── 结论 ──\r\n  [✓ PASS] 绿结论\r\n            绿详情\r\n" });
+                        dr.Select(dr.Text.IndexOf("绿结论", StringComparison.Ordinal), 3);
+                        var okFg = dr.SelectionColor; var okBg = dr.SelectionBackColor;
+                        if (!(okFg.G > 180 && okFg.R < 180 && okBg.G > okBg.R) || !dr.SelectionFont.Bold)
+                            throw new Exception("结论无故障应为绿色加粗醒目显示，实际 " + okFg);
+                        dr.Select(dr.Text.IndexOf("绿详情", StringComparison.Ordinal), 3);
+                        if (dr.SelectionBackColor.ToArgb() != okBg.ToArgb())
+                            throw new Exception("绿结论详情行应继承绿色底色");
+                        dr.Clear();
+                        appendDiagColorMi.Invoke(f, new object[] { "── 结论 ──\r\n  [· INFO] 橘结论\r\n            橘详情\r\n" });
+                        dr.Select(dr.Text.IndexOf("橘结论", StringComparison.Ordinal), 3);
+                        if (dr.SelectionColor.ToArgb() != warnFg.ToArgb() || dr.SelectionBackColor.ToArgb() != warnBg.ToArgb() ||
+                            !dr.SelectionFont.Bold)
+                            throw new Exception("结论仅非故障提示应为橘色加粗醒目显示，实际 " + dr.SelectionColor);
+                        dr.Select(dr.Text.IndexOf("橘详情", StringComparison.Ordinal), 3);
+                        if (dr.SelectionBackColor.ToArgb() != warnBg.ToArgb())
+                            throw new Exception("橘结论详情行应继承橘色底色");
+                        dr.Clear();
+                        appendDiagColorMi.Invoke(f, new object[] { "── 结论 ──\r\n  [! WARN] 红结论\r\n            红详情\r\n" });
+                        dr.Select(dr.Text.IndexOf("红结论", StringComparison.Ordinal), 3);
+                        if (dr.SelectionColor.ToArgb() != failFg.ToArgb() || dr.SelectionBackColor.ToArgb() != failBg.ToArgb() ||
+                            !dr.SelectionFont.Bold)
+                            throw new Exception("结论有故障应为红色加粗醒目显示，实际 " + dr.SelectionColor);
+                        dr.Select(dr.Text.IndexOf("红详情", StringComparison.Ordinal), 3);
+                        if (dr.SelectionBackColor.ToArgb() != failBg.ToArgb())
+                            throw new Exception("红结论详情行应继承红色底色");
+                        dr.Clear();
+                    }
                     Check("rbModeNup", true);
                     Check("rowNupSource", true);
                     Check("rowFolderSource", false);
@@ -705,7 +779,134 @@ class Program
                     var arcPkgs = (System.Windows.Forms.CheckedListBox)F("lstArcPkgs");
                     if (arcPkgs.Height < arcPkgs.ItemHeight * 8 + 4)
                         throw new Exception($"解包页 pkg 列表不足 8 行或末行余量不足: Height={arcPkgs.Height}, ItemHeight={arcPkgs.ItemHeight}");
-                    Console.WriteLine("PASS: 顶层四页（游戏诊断与修复、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表均正确");
+                    // 10) 右上角语言下拉框与中英实时切换（标题保持中文）
+                    var cmbLang = (System.Windows.Forms.ComboBox)F("cmbLang");
+                    if (cmbLang == null || cmbLang.Items.Count != 3 ||
+                        cmbLang.Items[0].ToString() != "中文" || cmbLang.Items[1].ToString() != "English" ||
+                        cmbLang.Items[2].ToString() != L10n.T("跟随系统"))
+                        throw new Exception("右上角语言下拉框应含 中文 / English / 跟随系统 三项");
+                    if (cmbLang.Tag as string != "L10N_LOCK" || cmbLang.Parent != f ||
+                        cmbLang.Dock != System.Windows.Forms.DockStyle.None ||
+                        cmbLang.Anchor != (System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right) ||
+                        cmbLang.Top > 6 || cmbLang.Height != 22 || f.ClientSize.Width - cmbLang.Right > 12 ||
+                        f.Controls[0] != cmbLang)
+                        throw new Exception($"语言下拉框应悬浮于窗体最上层右上角（Top|Right 锚定、高 22、不占额外高度）且自身不翻译: 实际高 {cmbLang.Height}");
+                    int oldTab = topTabs.SelectedIndex;
+                    for (int ti = 0; ti < topTabs.TabPages.Count; ti++)
+                    {
+                        topTabs.SelectedIndex = ti;
+                        if (!cmbLang.Visible || f.Controls[0] != cmbLang)
+                            throw new Exception("切换顶层页签后语言下拉框不应被遮挡或隐藏");
+                    }
+                    topTabs.SelectedIndex = oldTab;
+                    string titleBefore = f.Text;
+                    if (L10n.T("就绪") != "就绪") throw new Exception("默认应为中文");
+                    cmbLang.SelectedIndex = 1;
+                    if (L10n.Lang != "en" || L10n.T("就绪") != "Ready") throw new Exception("切换英文未生效");
+                    if (f.Text != titleBefore) throw new Exception("程序标题应始终保持中文");
+                    if (topTabs.TabPages[2].Text != "Game Diagnostics & Repair" || cmbLang.Items[2].ToString() != "Auto")
+                        throw new Exception("页签或「跟随系统」项未切换英文: " + topTabs.TabPages[2].Text);
+                    // 英文重组结论同样：建议处理橘色、无需关注绿色
+                    var appendOrderEn = typeof(Form1).GetMethod("AppendOrder",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    var ordEn = (System.Windows.Forms.RichTextBox)F("txtOrderReport");
+                    ordEn.Clear();
+                    appendOrderEn.Invoke(f, new object[] { L10n.T("【结论】建议重组以将 TOC 前置到标准位置") });
+                    ordEn.Select(0, L10n.T("【结论】").Length);
+                    if (ordEn.SelectionColor.ToArgb() != System.Drawing.Color.FromArgb(255, 184, 92).ToArgb())
+                        throw new Exception("英文建议处理结论应为橘色醒目显示，实际 " + ordEn.SelectionColor);
+                    ordEn.Clear();
+                    appendOrderEn.Invoke(f, new object[] { L10n.T("【结论】不需要文件重组") });
+                    ordEn.Select(0, L10n.T("【结论】").Length);
+                    if (ordEn.SelectionColor.ToArgb() != System.Drawing.Color.FromArgb(110, 224, 140).ToArgb())
+                        throw new Exception("英文无需关注结论应为绿色，实际 " + ordEn.SelectionColor);
+                    if (apply.Text != "Apply (Modify Game Info)")
+                        throw new Exception("按钮未切换英文: " + apply.Text);
+                    // 存档/缓存 MiB 输入框的 ToolTip：中英均含含义、取值范围与建议值
+                    var nacpTip = (System.Windows.Forms.ToolTip)F("nacpTip");
+                    var saveBox = (System.Windows.Forms.TextBox)F("txtDiagSaveMiB");
+                    var cacheBox = (System.Windows.Forms.TextBox)F("txtDiagCacheMiB");
+                    if (nacpTip == null || saveBox == null || cacheBox == null ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(saveBox), @"含义|Meaning") ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(saveBox), @"取值范围|Range") ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(saveBox), @"建议值|Recommended") ||
+                        !nacpTip.GetToolTip(saveBox).Contains("0x3080") ||
+                        !nacpTip.GetToolTip(saveBox).Contains("8192") ||
+                        !nacpTip.GetToolTip(saveBox).Contains("512") ||
+                        !nacpTip.GetToolTip(cacheBox).Contains("0x3170") ||
+                        !nacpTip.GetToolTip(cacheBox).Contains("1024"))
+                        throw new Exception("存档/缓存输入框 ToolTip 缺少含义、取值范围或建议值");
+                    if (System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(saveBox), "[\\u4e00-\\u9fff]") ||
+                        System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(cacheBox), "[\\u4e00-\\u9fff]"))
+                        throw new Exception("英文模式下存档/缓存 ToolTip 残留中文: SAVE=" + nacpTip.GetToolTip(saveBox).Replace("\n", " | ") + "  CACHE=" + nacpTip.GetToolTip(cacheBox).Replace("\n", " | "));
+                    cmbLang.SelectedIndex = 0;
+                    if (L10n.Lang != "zh" || topTabs.TabPages[2].Text != "游戏诊断与修复" ||
+                        apply.Text != "应用（修改游戏信息）" ||
+                        cmbLang.Items[2].ToString() != "跟随系统" ||
+                        !nacpTip.GetToolTip(saveBox).Contains("含义：") ||
+                        !nacpTip.GetToolTip(cacheBox).Contains("建议值："))
+                        throw new Exception("切回中文未恢复（含 ToolTip）");
+                    // 切到「跟随系统」：按操作系统 UI 语言自动判定并刷新界面
+                    cmbLang.SelectedIndex = 2;
+                    string sysLang = L10n.DetectSystemLang();
+                    if (!L10n.Auto || L10n.Lang != sysLang)
+                        throw new Exception("跟随系统未生效: Auto=" + L10n.Auto + ", Lang=" + L10n.Lang + ", 系统=" + sysLang);
+                    if (topTabs.TabPages[2].Text != (sysLang == "zh" ? "游戏诊断与修复" : "Game Diagnostics & Repair"))
+                        throw new Exception("跟随系统后界面语言与系统判定不一致");
+                    Console.WriteLine("PASS: 顶层四页（游戏诊断与修复、游戏文件重组独立，无估算按钮）+ 内部 4 子页；标签对齐/源行对齐/备份位置/按钮居中与留白/日志仅首页/解包按钮与标题/8 行 pkg 列表/中英切换、跟随系统与标题保持中文均正确");
+                    return 0;
+                }
+                if (args.Length >= 1 && args[0] == "test-l10n")
+                {
+                    string tmp = Path.Combine(Path.GetTempPath(), "nup_l10n_" + Guid.NewGuid().ToString("N") + ".nup");
+                    string cfgPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NupEditor", "lang.txt");
+                    string origCfg = File.Exists(cfgPath) ? File.ReadAllText(cfgPath) : null;
+                    var origUi = System.Globalization.CultureInfo.CurrentUICulture;
+                    BuildMinimalNup(tmp);
+                    try
+                    {
+                        L10n.SetLang("zh");
+                        var zhRep = NupDiagnostics.Run(tmp);
+                        if (!zhRep.Lines.Any(x => x.Contains("NUP 完整性诊断")) ||
+                            !zhRep.Lines.Any(x => x.Contains("结构校验未通过")))
+                            throw new Exception("中文诊断输出异常:\n" + string.Join("\n", zhRep.Lines));
+                        L10n.SetLang("en");
+                        var enRep = NupDiagnostics.Run(tmp);
+                        if (!enRep.Lines.Any(x => x.Contains("NUP Integrity Diagnostics")) ||
+                            !enRep.Lines.Any(x => x.Contains("Structure verification failed")) ||
+                            enRep.Lines.Any(x => System.Text.RegularExpressions.Regex.IsMatch(x, "[\\u4e00-\\u9fff]")))
+                            throw new Exception("英文诊断输出异常或残留中文:\n" + string.Join("\n", enRep.Lines));
+                        if (L10n.T("NUP 管理器 v1.0.5  2026-12-30") != "NUP 管理器 v1.0.5  2026-12-30")
+                            throw new Exception("标题不应随语言翻译");
+                        // 系统语言自动判定：无用户选择时按 CurrentUICulture；手动选择优先；跟随系统清除记录
+                        if (File.Exists(cfgPath)) File.Delete(cfgPath);
+                        System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("zh-CN");
+                        L10n.Init();
+                        if (L10n.Lang != "zh" || !L10n.Auto || L10n.T("就绪") != "就绪")
+                            throw new Exception("中文系统环境未自动选择中文");
+                        System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("en-US");
+                        L10n.Init();
+                        if (L10n.Lang != "en" || !L10n.Auto || L10n.T("就绪") != "Ready")
+                            throw new Exception("英文系统环境未自动选择英文");
+                        System.Globalization.CultureInfo.CurrentUICulture = new System.Globalization.CultureInfo("zh-CN");
+                        L10n.SetLang("en");
+                        L10n.Init();
+                        if (L10n.Lang != "en" || L10n.Auto || L10n.T("就绪") != "Ready")
+                            throw new Exception("用户手动选择应优先于系统语言");
+                        L10n.UseSystemLang();
+                        L10n.Init();
+                        if (L10n.Lang != "zh" || !L10n.Auto || File.Exists(cfgPath))
+                            throw new Exception("跟随系统应恢复按系统语言判定并清除手动记录");
+                        Console.WriteLine("PASS: 中英双语诊断报告（无中文残留）+ 标题保持中文 + 词典占位符校验 + 启动自动判定系统语言/手动优先/跟随系统");
+                    }
+                    finally
+                    {
+                        System.Globalization.CultureInfo.CurrentUICulture = origUi;
+                        if (origCfg == null) { if (File.Exists(cfgPath)) File.Delete(cfgPath); }
+                        else File.WriteAllText(cfgPath, origCfg);
+                        L10n.Init();
+                        if (File.Exists(tmp)) File.Delete(tmp);
+                    }
                     return 0;
                 }
                 if (args.Length >= 1 && args[0] == "test-sync-paths")
@@ -1195,9 +1396,9 @@ class Program
                                          ("dlc/0100E95004039001/0", "0100E95004039001", 0, 2, "[]")));
                         NupArchive.Pack(src, issues, new PackOptions { Level = 3, Verify = true });
                         var rep2 = NupDiagnostics.Run(issues);
-                        if (!rep2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Fail &&
+                        if (!rep2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Warn &&
                                                  (x.Detail ?? "").Contains("语言 / 掩码")) ||
-                            !rep2.Items.Any(x => x.Title.Contains("有名称但未声明支持") && x.Level == DiagLevel.Warn) ||
+                            !rep2.Items.Any(x => x.Title.Contains("未声明支持但槽内有名称") && x.Level == DiagLevel.Info) ||
                             !rep2.Items.Any(x => x.Title.Contains("startup_user_account") && x.Level == DiagLevel.Warn) ||
                             !rep2.Items.Any(x => x.Title.Contains("内核 ACID 签名范围校验") && x.Level == DiagLevel.Fail) ||
                             !rep2.Items.Any(x => x.Title.Contains("恢复原始/干净的 NPDM")))
@@ -2010,7 +2211,7 @@ class Program
                 var e = NupHomeOrder.Estimate(args[1]);
                 sw.Stop();
                 Console.WriteLine(e.Summary);
-                Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}");
+                Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}  需要 TOC 标准化: {(e.NeedTocStandardize ? "YES" : "NO")}");
                 Console.WriteLine($"耗时: {sw.ElapsedMilliseconds} ms");
                 return 0;
             }
@@ -2022,7 +2223,7 @@ class Program
                     new Progress<int>(p => { if (p % 10 == 0) Console.WriteLine("  progress=" + p + "%"); }));
                 sw.Stop();
                 Console.WriteLine(e.Summary);
-                Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}");
+                Console.WriteLine($"需要重组: {(e.NeedsReorder ? "YES" : "NO")}  需要 TOC 标准化: {(e.NeedTocStandardize ? "YES" : "NO")}");
                 Console.WriteLine($"耗时: {sw.ElapsedMilliseconds} ms");
                 return 0;
             }
@@ -2139,8 +2340,33 @@ class Program
                     if (tightPlan.CanRelocate || string.IsNullOrEmpty(tightPlan.Reason))
                         throw new Exception("头部空间不足应拒绝轻量 TOC 前置");
 
+                    // 头部空间不足时重组页应放行，且重组输出把 TOC 前置到 0x80 后诊断恢复全 PASS。
+                    var tightEst = NupHomeOrder.Estimate(tightNup);
+                    if (!tightEst.NeedTocStandardize || tightEst.CanRelocateToc || tightEst.NeedsReorder ||
+                        !tightEst.Monotonic || !tightEst.AdviceShort.Contains("重组"))
+                        throw new Exception("头部空间不足的尾部 TOC 包应放行重组入口:\n" + tightEst.Summary);
+                    var tightDiag = NupDiagnostics.Run(tightNup);
+                    if (!tightDiag.Items.Any(x => x.Level == DiagLevel.Fail &&
+                        x.Title.Contains("TOC 位于文件尾部") && (x.Detail ?? "").Contains("游戏文件重组")))
+                        throw new Exception("尾部 TOC FAIL 详情应指向重组页:\n" + string.Join("\n", tightDiag.Lines));
+                    string tightFixed = Path.Combine(root, "tight_fixed.nup");
+                    NupHomeOrder.Reorder(tightNup, tightFixed);
+                    var tfInfo = NupCore.Inspect(tightFixed);
+                    if (!tfInfo.SizeOk || !tfInfo.TocShaOk || tfInfo.TocOffset != 0x80 ||
+                        !tfInfo.Uuid.SequenceEqual(ti.Uuid) || NupHomeOrder.Estimate(tightFixed).NeedTocStandardize)
+                        throw new Exception("重组后 TOC 应已前置到 0x80 且摘要/UUID 一致");
+                    var tfDiag = NupDiagnostics.Run(tightFixed);
+                    if (tfDiag.FailCount != 0 || tfDiag.WarnCount != 0)
+                        throw new Exception("重组后诊断不应残留 TOC 位置故障:\n" + string.Join("\n", tfDiag.Lines));
+                    L10n.SetLang("en");
+                    var enTight = NupDiagnostics.Run(tightNup);
+                    L10n.SetLang("zh");
+                    if (enTight.Lines.Any(x => System.Text.RegularExpressions.Regex.IsMatch(x, "[\\u4e00-\\u9fff]")) ||
+                        !enTight.Items.Any(x => x.Level == DiagLevel.Fail && (x.Detail ?? "").Contains("File Reorder")))
+                        throw new Exception("英文尾部 TOC 诊断应无中文残留并指向 File Reorder:\n" + string.Join("\n", enTight.Lines));
+
                     Console.WriteLine($"PASS: 尾部 TOC 诊断 FAIL + 结论非 PASS + 轻量前置修复（{toc.Length} B TOC 搬到 0x80，" +
-                        $"{newTocOff - (long)blobOff} B payload 逐字节一致，sb.file_size={newTocOff}）");
+                        $"{newTocOff - (long)blobOff} B payload 逐字节一致，sb.file_size={newTocOff}）；头部空间不足时重组放行并复验通过");
                 }
                 finally { try { Directory.Delete(root, true); } catch { } }
                 return 0;
@@ -2154,7 +2380,19 @@ class Program
                 string root = Path.Combine(Path.GetTempPath(), "nup_surg_" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 try
                 {
-                    (string Nup, byte[] Payload, byte[] Nacp) Build(uint pkgVersion, byte startupUser, uint langMask, string dispVer)
+                    byte[] Lz4Lit(byte[] raw)
+                    {
+                        int n = raw.Length;
+                        var bytes = new List<byte>();
+                        int token = Math.Min(n, 15) << 4;
+                        bytes.Add((byte)token);
+                        int rem = n - 15;
+                        while (rem >= 255) { bytes.Add(255); rem -= 255; }
+                        if (n >= 15) bytes.Add((byte)rem);
+                        bytes.AddRange(raw);
+                        return bytes.ToArray();
+                    }
+                    (string Nup, byte[] Payload, byte[] Nacp) Build(uint pkgVersion, byte startupUser, uint langMask, string dispVer, int nsoMode = 0, bool garbledTitles = false, byte titlesFormat = 0, bool staleMetaNpdm = false, bool realSaveCache = false)
                     {
                         string src = Path.Combine(root, mode + "_src");
                         Directory.CreateDirectory(Path.Combine(src, "base", "exefs"));
@@ -2176,6 +2414,16 @@ class Program
                         BitConverter.GetBytes(langMask).CopyTo(nacp, 0x302C);
                         System.Text.Encoding.UTF8.GetBytes(dispVer).CopyTo(nacp, 0x3060);
                         System.Text.Encoding.UTF8.GetBytes("Surgical Test").CopyTo(nacp, 0);
+                        nacp[NupCore.NacpTitlesFormat] = titlesFormat;
+                        if (realSaveCache)
+                        {
+                            // FF2 _fixed 真包：存档 256 MiB / 日志 128 MiB，缓存 0/0（非零且非兜底值）
+                            const ulong MiB = 1024UL * 1024;
+                            BitConverter.GetBytes(256UL * MiB).CopyTo(nacp, 0x3080);
+                            BitConverter.GetBytes(128UL * MiB).CopyTo(nacp, 0x3088);
+                        }
+                        if (garbledTitles)
+                            for (int i = 0; i < 0x3000; i++) nacp[i] = 0xFF;
                         byte[] payload = Enumerable.Range(0, 4096).Select(i => (byte)(i * 13)).ToArray();
                         byte[] random = new byte[8192];
                         uint seed = 0x12345678u;
@@ -2184,14 +2432,69 @@ class Program
                         File.WriteAllBytes(Path.Combine(src, "base", "romfs", "payload.bin"), payload);
                         File.WriteAllBytes(Path.Combine(src, "base", "romfs", "random.bin"), random);
                         File.WriteAllBytes(Path.Combine(src, "base", "control", "control.nacp"), nacp);
-                        string meta = "[[" + 1 + ",\"" + Convert.ToBase64String(npdm) + "\"],[" + 2 + ",\"" +
+                        if (nsoMode == 3 || nsoMode == 4)
+                        {
+                            // FF2 _fixed 同形态：三段 LZ4 与头内 SHA-256 全部合法，但 text 段后留空洞、
+                            // 三段总长 < 文件长；mode=4 额外破坏 text SHA 以验证仍能检出真实损坏。
+                            byte[] tRaw = Enumerable.Range(0, 0x40).Select(i => (byte)(i ^ 0x5A)).ToArray();
+                            byte[] rRaw = Enumerable.Range(0, 0x30).Select(i => (byte)(i ^ 0xA5)).ToArray();
+                            byte[] dRaw = Enumerable.Range(0, 0x20).Select(i => (byte)(i * 7)).ToArray();
+                            byte[] tBlk = Lz4Lit(tRaw), rBlk = Lz4Lit(rRaw), dBlk = Lz4Lit(dRaw);
+                            uint tOff = 0x100, rOff = tOff + (uint)tBlk.Length + 0x20;
+                            uint dOff = rOff + (uint)rBlk.Length;
+                            byte[] nso = new byte[dOff + (uint)dBlk.Length + 0x10];
+                            System.Text.Encoding.ASCII.GetBytes("NSO0").CopyTo(nso, 0);
+                            NupCore.PutU32(nso, 0x10, tOff);
+                            NupCore.PutU32(nso, 0x18, (uint)tRaw.Length);
+                            NupCore.PutU32(nso, 0x20, rOff);
+                            NupCore.PutU32(nso, 0x28, (uint)rRaw.Length);
+                            NupCore.PutU32(nso, 0x30, dOff);
+                            NupCore.PutU32(nso, 0x38, (uint)dRaw.Length);
+                            NupCore.PutU32(nso, 0x60, (uint)tBlk.Length);
+                            NupCore.PutU32(nso, 0x64, (uint)rBlk.Length);
+                            NupCore.PutU32(nso, 0x68, (uint)dBlk.Length);
+                            SHA256.HashData(tRaw).CopyTo(nso, 0xA0);
+                            SHA256.HashData(rRaw).CopyTo(nso, 0xC0);
+                            SHA256.HashData(dRaw).CopyTo(nso, 0xE0);
+                            if (nsoMode == 4) nso[0xA0] ^= 0xFF;
+                            Buffer.BlockCopy(tBlk, 0, nso, (int)tOff, tBlk.Length);
+                            Buffer.BlockCopy(rBlk, 0, nso, (int)rOff, rBlk.Length);
+                            Buffer.BlockCopy(dBlk, 0, nso, (int)dOff, dBlk.Length);
+                            File.WriteAllBytes(Path.Combine(src, "base", "exefs", "main"), nso);
+                        }
+                        else if (nsoMode != 0)
+                        {
+                            // NSO0 三段链式自洽：0x10/0x20/0x30 文件偏移，0x60/0x64/0x68 压缩长度
+                            byte[] nso = new byte[0x190];
+                            System.Text.Encoding.ASCII.GetBytes("NSO0").CopyTo(nso, 0);
+                            NupCore.PutU32(nso, 0x10, nsoMode == 1 ? 0x100u : 0u);
+                            NupCore.PutU32(nso, 0x18, 0x200u);
+                            NupCore.PutU32(nso, 0x20, 0x140u);
+                            NupCore.PutU32(nso, 0x28, 0x100u);
+                            NupCore.PutU32(nso, 0x30, 0x170u);
+                            NupCore.PutU32(nso, 0x38, 0x80u);
+                            NupCore.PutU32(nso, 0x60, 0x40u);
+                            NupCore.PutU32(nso, 0x64, 0x30u);
+                            NupCore.PutU32(nso, 0x68, 0x20u);
+                            File.WriteAllBytes(Path.Combine(src, "base", "exefs", "main"), nso);
+                        }
+                        byte[] metaNpdm = npdm;
+                        if (staleMetaNpdm)
+                        {
+                            // base/update 合并残留：meta TLV 0001 沿用旧 base 的短副本，
+                            // ProgramId / ACID 范围与 exefs/main.npdm 一致，仅 ACI0 size 不同。
+                            metaNpdm = new byte[npdm.Length - 16];
+                            Buffer.BlockCopy(npdm, 0, metaNpdm, 0, metaNpdm.Length);
+                            NupCore.PutU32(metaNpdm, 0x74, 0x30u);
+                        }
+                        string meta = "[[" + 1 + ",\"" + Convert.ToBase64String(metaNpdm) + "\"],[" + 2 + ",\"" +
                                       Convert.ToBase64String(nacp) + "\"],[" + 4 + ",\"" +
                                       Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(dispVer)) + "\"],[" + 6 + ",\"" +
                                       Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Test Publisher")) + "\"]]";
                         File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
                             "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"0100E95004038000\",\"version\":" +
                             pkgVersion + ",\"kind\":0,\"flags\":0,\"metadata\":" + meta + "}]}");
-                        string nup = Path.Combine(src, "in.nup");
+                        string nup = Path.Combine(src, "in_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".nup");
                         NupArchive.Pack(src, nup, new PackOptions { Level = 3, Verify = true });
                         return (nup, payload, nacp);
                     }
@@ -2333,7 +2636,186 @@ class Program
                             throw new Exception("S1 命名空间包不应触发 merged_romfs 检查");
                         if (rep.FileNames.Count != rep.FileCount || rep.FileNames.Count < 3)
                             throw new Exception("诊断报告应填充文件名列表供定点替换下拉使用");
-                        Console.WriteLine("PASS: B 档只读诊断增强（版本四处一致性 / NSO 段头 / FileNames 列表）");
+                        // SF6 v1.0.17 同类：pkg.version=0 但有合法显示版本 + 合法 NSO0 三段自洽，不得误报 FAIL
+                        var sf6like = Build(0, 1, 0xF8FD, "1.0.17", 1);
+                        var repSf6 = NupDiagnostics.Run(sf6like.Nup);
+                        if (repSf6.Items.Any(x => (x.Section == "版本一致性" || x.Section == "NSO 段头") && x.Level == DiagLevel.Fail))
+                            throw new Exception("合法 NSO0 + pkg.version=0 且有显示版本不应报 FAIL:\n" + string.Join("\n", repSf6.Lines));
+                        if (!repSf6.Items.Any(x => x.Section == "NSO 段头" && x.Level == DiagLevel.Ok))
+                            throw new Exception("合法 NSO0 段头应报 OK:\n" + string.Join("\n", repSf6.Lines));
+                        if (repSf6.VersionZeroPkgs.Count != 1 || repSf6.SuggestedDisplayVersion != "1.0.17")
+                            throw new Exception("version 0 修复建议字段应保留（HOME 显示异常时仍可一键修）");
+                        // 反向：无显示版本的 pkg.version=0 仅影响 HOME 版本显示/更新提示，不影响安装与启动，降 WARN 而非 FAIL
+                        var noVer = Build(0, 1, 0x7FF, "", 1);
+                        var repNoVer = NupDiagnostics.Run(noVer.Nup);
+                        if (repNoVer.FailCount != 0 ||
+                            !repNoVer.Items.Any(x => x.Section == "版本一致性" && x.Level == DiagLevel.Warn))
+                            throw new Exception("pkg.version=0 且无合法显示版本应报 WARN 而非 FAIL:\n" + string.Join("\n", repNoVer.Lines));
+                        if ((repNoVer.Items.LastOrDefault(x => x.Section == "结论")?.Title ?? "").Contains("结构性/兼容性故障"))
+                            throw new Exception("仅 WARN 时结论不应提示结构性/兼容性故障");
+                        var badNso = Build(0x00010000, 1, 0x7FF, "1.0.0", 2);
+                        var repBadNso = NupDiagnostics.Run(badNso.Nup);
+                        if (!repBadNso.Items.Any(x => x.Section == "NSO 段头" && x.Level == DiagLevel.Fail))
+                            throw new Exception("损坏的 NSO0 段头应报 FAIL");
+                        if (!(repBadNso.Items.LastOrDefault(x => x.Section == "结论")?.Title ?? "").Contains("结构性/兼容性故障"))
+                            throw new Exception("存在 FAIL 时结论仍应提示结构性/兼容性故障");
+                        // 仅 WARN 时结论应为中性 INFO，措辞不把非故障提示说成「诊断未全部通过」
+                        var repWarnOnly = Build(0x00010000, 0, 0x7FF, "1.0.0", 1);
+                        var repWo = NupDiagnostics.Run(repWarnOnly.Nup);
+                        if (repWo.FailCount != 0 || repWo.WarnCount == 0)
+                            throw new Exception("应构造出 0 FAIL / 有 WARN 的样本");
+                        var woConc = repWo.Items.LastOrDefault(x => x.Section == "结论");
+                        if (woConc == null || woConc.Level != DiagLevel.Info ||
+                            !woConc.Title.Contains("未发现影响安装或启动的故障") || woConc.Title.Contains("诊断未全部通过"))
+                            throw new Exception("仅 WARN 的结论应为 INFO 且措辞区分为非故障提示:\n" + (woConc?.Title ?? "无结论"));
+                        // ▶ 修复提示行仅在「本页确有可用一键修复」时输出，供 UI 橘色醒目显示
+                        if (!repWo.HasRepairAction || !(woConc.Detail ?? "").Contains("▶ 本页有可用修复"))
+                            throw new Exception("本页有「修复启动时选用户」可用时，结论应输出 ▶ 修复提示行:\n" + (woConc.Detail ?? "无详情"));
+                        // FF2 _fixed 同形态：NSO 三段有未引用空隙但 LZ4 解压与头内 SHA 全吻合，不得 FAIL
+                        var ff2Nso = Build(0x00080000, 1, 0xFFFF, "8.0.0", 3, false, 0, true, true);
+                        var repFf2 = NupDiagnostics.Run(ff2Nso.Nup);
+                        if (repFf2.FailCount != 0 ||
+                            !repFf2.Items.Any(x => x.Section == "NSO 段头" && x.Level == DiagLevel.Ok) ||
+                            !repFf2.Items.Any(x => x.Title.Contains("meta TLV 0001") && x.Level == DiagLevel.Warn) ||
+                            !repFf2.Items.Any(x => x.Title.Contains("已声明支持但名称为空") && x.Level == DiagLevel.Warn))
+                            throw new Exception("FF2 _fixed 同形态（非紧密 NSO + 旧 meta TLV 0001 + 0xFFFF 空 control）不应报 FAIL:\n" +
+                                                string.Join("\n", repFf2.Lines));
+                        var ff2Conc = repFf2.Items.LastOrDefault(x => x.Section == "结论");
+                        if (ff2Conc == null || ff2Conc.Level != DiagLevel.Info ||
+                            !ff2Conc.Title.Contains($"未发现影响安装或启动的故障，另有 {repFf2.WarnCount} 项非故障提示"))
+                            throw new Exception("FF2 _fixed 同形态结论应区分非故障提示，不写「诊断未全部通过」:\n" + (ff2Conc?.Title ?? "无结论"));
+                        if (repFf2.HasRepairAction || (ff2Conc.Detail ?? "").Contains("▶"))
+                            throw new Exception("FF2 _fixed 同形态没有本页一键修复，不应显示 ▶ 修复提示行:\n" + (ff2Conc.Detail ?? "无详情"));
+                        // 反向：非紧密布局但头内 SHA 不符仍须 FAIL
+                        var ff2BadSha = Build(0x00080000, 1, 0xFFFF, "8.0.0", 4);
+                        if (!NupDiagnostics.Run(ff2BadSha.Nup).Items.Any(x => x.Section == "NSO 段头" && x.Level == DiagLevel.Fail))
+                            throw new Exception("非紧密 NSO 的 SHA 不符必须报 FAIL");
+                        // DAVE S2E 同形态：TLV 0004 / NACP 0x3060 = "v1.0.5.1111"，pkg.version=0 且真机可正常安装
+                        if (NupSurgicalFix.ParseDisplayVersion("v1.0.5.1111") != 0x10005u ||
+                            NupSurgicalFix.ParseDisplayVersion("1.0.17") != 0x10011u ||
+                            NupSurgicalFix.ParseDisplayVersion("v1.0") != 0x10000u ||
+                            NupSurgicalFix.ParseDisplayVersion("0.1") != 0x100u ||
+                            NupSurgicalFix.ParseDisplayVersion("1.0.30000") != 0x10000u ||
+                            !NupSurgicalFix.IsDisplayVersion("1.0.30000") ||
+                            NupSurgicalFix.IsDisplayVersion("Only English") ||
+                            NupSurgicalFix.ParseDisplayVersion("v1.0.5.x") != null ||
+                            NupSurgicalFix.ParseDisplayVersion("Only English") != null)
+                            throw new Exception("ParseDisplayVersion 应接受 v 前缀 + 2~4 段（含 5 位 build 号按 a.b.0 近似）并拒绝非法格式");
+                        var daveLike = Build(0, 1, 0xF8DD, "v1.0.5.1111", 1);
+                        var repDave = NupDiagnostics.Run(daveLike.Nup);
+                        if (repDave.Items.Any(x => x.Section == "版本一致性" && x.Level == DiagLevel.Fail) ||
+                            repDave.SuggestedDisplayVersion != "v1.0.5.1111" || repDave.VersionZeroPkgs.Count != 1)
+                            throw new Exception("v1.0.5.1111 + pkg.version=0 不应误报 FAIL:\n" + string.Join("\n", repDave.Lines));
+                        // 上古卷轴4 重制版同形态：TLV 0004 / NACP 0x3060 = "0.1"（两段），pkg.version=0 且真机可正常安装
+                        var ob4Like = Build(0, 1, 0xC0DF, "0.1", 1, false, 1, false, true);
+                        var repOb4 = NupDiagnostics.Run(ob4Like.Nup);
+                        if (repOb4.Items.Any(x => x.Section == "版本一致性" && x.Level == DiagLevel.Fail) ||
+                            repOb4.SuggestedDisplayVersion != "0.1" || repOb4.VersionZeroPkgs.Count != 1 || !repOb4.HasRepairAction)
+                            throw new Exception("两段版本 0.1 + pkg.version=0 不应误报 FAIL:\n" + string.Join("\n", repOb4.Lines));
+                        // 丝之歌同形态：TLV 0004 / NACP 0x3060 = "1.0.30000"（5 位 build 号），pkg.version=0 且真机可正常安装
+                        var silksongLike = Build(0, 1, 0x0001, "1.0.30000", 1);
+                        var repSilk = NupDiagnostics.Run(silksongLike.Nup);
+                        if (repSilk.Items.Any(x => x.Section == "版本一致性" && x.Level == DiagLevel.Fail) ||
+                            repSilk.SuggestedDisplayVersion != "1.0.30000" || repSilk.VersionZeroPkgs.Count != 1 || !repSilk.HasRepairAction)
+                            throw new Exception("5 位 build 号版本 1.0.30000 + pkg.version=0 不应误报 FAIL:\n" + string.Join("\n", repSilk.Lines));
+                        // UUID 不符合权威算法（非标准 packer）应报 FAIL，但只读诊断不得中断后续结构/内容检查
+                        var uuidBad = Build(0x00010000, 1, 0x0001, "1.0.0", 1);
+                        using (var fs = new FileStream(uuidBad.Nup, FileMode.Open, FileAccess.ReadWrite))
+                        {
+                            byte[] u = new byte[16];
+                            fs.Position = 0x50;
+                            fs.ReadExactly(u, 0, 16);
+                            for (int k = 0; k < 16; k++) u[k] ^= 0xFF;
+                            fs.Position = 0x50;
+                            fs.Write(u, 0, 16);
+                        }
+                        var repUuid = NupDiagnostics.Run(uuidBad.Nup);
+                        if (repUuid.FailCount != 1 ||
+                            !repUuid.Items.Any(x => x.Section == "容器" && x.Level == DiagLevel.Fail && x.Title.Contains("UUID")) ||
+                            !repUuid.Items.Any(x => x.Section == "容器" && x.Level == DiagLevel.Ok && x.Title.Contains("extent")) ||
+                            repUuid.FileCount == 0)
+                            throw new Exception("UUID 不符应报 FAIL 但不得中断后续结构检查:\n" + string.Join("\n", repUuid.Lines));
+                        // DD2 S2E 同形态：0x3215=1 但 0x0000 起是完整可读的 16 槽明文标题表，不得判「压缩流损坏」FAIL
+                        var dd2Like = Build(0, 1, 0xF8FF, "1.4.20", 1, false, 1);
+                        if (NupCore.GetNacpTitleState(dd2Like.Nacp) != NupCore.NacpTitleState.Plain)
+                            throw new Exception("0x3215=1 + 可读明文标题应判 Plain");
+                        var repDd2 = NupDiagnostics.Run(dd2Like.Nup);
+                        if (repDd2.Items.Any(x => x.Section == "NACP 标题表" && x.Level == DiagLevel.Fail))
+                            throw new Exception("DD2 形态（0x3215=1 明文可读）不应报标题表损坏 FAIL:\n" + string.Join("\n", repDd2.Lines));
+                        // 反向：0x3215=1 且标题区全乱码仍须 FAIL
+                        var garbled = Build(0x00010000, 1, 0xF8FF, "1.4.20", 1, true, 1, false, true);
+                        var repGarbled = NupDiagnostics.Run(garbled.Nup);
+                        if (NupCore.GetNacpTitleState(garbled.Nacp) != NupCore.NacpTitleState.Damaged ||
+                            !repGarbled.Items.Any(x => x.Section == "NACP 标题表" && x.Level == DiagLevel.Fail))
+                            throw new Exception("0x3215=1 且标题区全乱码必须报标题表损坏 FAIL");
+                        if (repGarbled.HasRepairAction ||
+                            (repGarbled.Items.LastOrDefault(x => x.Section == "结论")?.Detail ?? "").Contains("▶"))
+                            throw new Exception("标题表损坏 FAIL 无本页一键修复，不应显示 ▶ 修复提示行");
+                        // merged_romfs 四标记是 BOTW/TOTK 类合并本体的专有证据，且本项只读无处置建议：
+                        // 普通 S2E 0/4 与半合并 2/4 均统一 INFO，不污染 WARN 结论
+                        string s2eSrc = Path.Combine(root, "s2e_src");
+                        Directory.CreateDirectory(Path.Combine(s2eSrc, "base", "romfs"));
+                        Directory.CreateDirectory(Path.Combine(s2eSrc, "base", "exefs"));
+                        File.WriteAllText(Path.Combine(s2eSrc, "base", "exefs", "main"), "NSO0");
+                        File.WriteAllText(Path.Combine(s2eSrc, "base", "romfs", "payload.bin"), "ok");
+                        string s2eMeta = "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"0400E95004038001\",\"version\":65536,\"kind\":0,\"flags\":0,\"metadata\":\"[]\"}]}";
+                        File.WriteAllText(Path.Combine(s2eSrc, "nup-manifest.json"), s2eMeta);
+                        string s2eNup = Path.Combine(root, "s2e.nup");
+                        NupArchive.Pack(s2eSrc, s2eNup, new PackOptions { Level = 3, Verify = true });
+                        var mr0 = NupDiagnostics.Run(s2eNup).Items.FirstOrDefault(x => x.Section == "S2E merged_romfs");
+                        if (mr0 == null || mr0.Level != DiagLevel.Info || !mr0.Title.Contains("0/4"))
+                            throw new Exception("普通 S2E 0/4 应为 INFO 而非 WARN:\n" + (mr0?.Title ?? "无该检查项"));
+                        Directory.CreateDirectory(Path.Combine(s2eSrc, "base", "romfs", "System", "HeapSize"));
+                        File.WriteAllText(Path.Combine(s2eSrc, "base", "romfs", "System", "AocUpgradeVersion.txt"), "1.0");
+                        File.WriteAllText(Path.Combine(s2eSrc, "base", "romfs", "System", "HeapSize", "Product.Nin_NX_NVN.HeapDef.byml.zs"), "x");
+                        string s2ePartial = Path.Combine(root, "s2e_partial.nup");
+                        NupArchive.Pack(s2eSrc, s2ePartial, new PackOptions { Level = 3, Verify = true });
+                        var mr2 = NupDiagnostics.Run(s2ePartial).Items.FirstOrDefault(x => x.Section == "S2E merged_romfs");
+                        if (mr2 == null || mr2.Level != DiagLevel.Info || !mr2.Title.Contains("2/4"))
+                            throw new Exception("半合并 S2E 2/4 应报 INFO:\n" + (mr2?.Title ?? "无该检查项"));
+                        if (mr2.Detail == null || !mr2.Detail.Contains("2162-0102"))
+                            throw new Exception("半合并 S2E 仍应保留 2162/2168 排查线索");
+                        // 生化危机8 黄金版同形态：meta 缺 TLV 0002/0004，但 exefs/control.nacp 0x3060 = "1.1.0"
+                        var re8Like = Build(0, 1, 0xF8FD, "1.1.0", 1);
+                        string re8Src = Path.GetDirectoryName(re8Like.Nup);
+                        File.WriteAllBytes(Path.Combine(re8Src, "base", "exefs", "control.nacp"), re8Like.Nacp);
+                        string re8Manifest = Path.Combine(re8Src, "nup-manifest.json");
+                        var re8Json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(re8Manifest)).AsObject();
+                        var re8Pkg = re8Json["packages"].AsArray()[0].AsObject();
+                        re8Pkg["version"] = 0;
+                        var re8Meta = re8Pkg["metadata"].AsArray();
+                        for (int k = re8Meta.Count - 1; k >= 0; k--)
+                            if (re8Meta[k].AsArray()[0].GetValue<int>() == 2 || re8Meta[k].AsArray()[0].GetValue<int>() == 4)
+                                re8Meta.RemoveAt(k);
+                        File.WriteAllText(re8Manifest, re8Json.ToJsonString());
+                        string re8Nup = Path.Combine(root, "re8_nacp_only.nup");
+                        NupArchive.Pack(re8Src, re8Nup, new PackOptions { Level = 3, Verify = true });
+                        var repRe8 = NupDiagnostics.Run(re8Nup);
+                        if (repRe8.FailCount != 0 || repRe8.SuggestedDisplayVersion != "1.1.0" ||
+                            !repRe8.Items.Any(x => x.Section == "版本一致性" && x.Level == DiagLevel.Info && x.Title.Contains("1.1.0")))
+                            throw new Exception("exefs/control.nacp 0x3060 显示版本应消除 pkg.version=0 误报 FAIL:\n" + string.Join("\n", repRe8.Lines));
+                        var re8Plan = NupSurgicalFix.PlanFixVersionZero(re8Nup, Path.Combine(root, "re8_verfix.nup"));
+                        if (!re8Plan.CanExecute)
+                            throw new Exception("exefs/control.nacp 显示版本也应支持「修复 HOME 版本 0.0.0」: " + re8Plan.Reason);
+                        // 根目录 control.nacp 布局（生化危机8 黄金版真包实际形态）
+                        File.Move(Path.Combine(re8Src, "base", "exefs", "control.nacp"),
+                                  Path.Combine(re8Src, "base", "control.nacp"));
+                        string re8RootNup = Path.Combine(root, "re8_root_nacp.nup");
+                        NupArchive.Pack(re8Src, re8RootNup, new PackOptions { Level = 3, Verify = true });
+                        var repRe8Root = NupDiagnostics.Run(re8RootNup);
+                        if (repRe8Root.FailCount != 0 || repRe8Root.SuggestedDisplayVersion != "1.1.0")
+                            throw new Exception("根目录 control.nacp 0x3060 显示版本也应消除 pkg.version=0 误报 FAIL:\n" + string.Join("\n", repRe8Root.Lines));
+                        // 《马力欧网球 狂热》同形态：meta 无 TLV 0002/0004，且包内根本没有 control.nacp 文件记录，
+                        // pkg.version=0 仅可能导致 HOME 显示 0.0.0 / 提示更新，降 WARN 不报 FAIL。
+                        File.Delete(Path.Combine(re8Src, "base", "control.nacp"));
+                        File.Delete(Path.Combine(re8Src, "base", "control", "control.nacp"));
+                        string mtfNup = Path.Combine(root, "mtf_no_version.nup");
+                        NupArchive.Pack(re8Src, mtfNup, new PackOptions { Level = 3, Verify = true });
+                        var repMtf = NupDiagnostics.Run(mtfNup);
+                        if (repMtf.FailCount != 0 || !string.IsNullOrEmpty(repMtf.SuggestedDisplayVersion) ||
+                            !repMtf.Items.Any(x => x.Section == "版本一致性" && x.Level == DiagLevel.Warn))
+                            throw new Exception("无 TLV 0004/0002 且无 control.nacp 的 pkg.version=0 应报 WARN 而非 FAIL:\n" + string.Join("\n", repMtf.Lines));
+                        Console.WriteLine("PASS: B 档只读诊断增强（版本四处一致性 / NSO 段头真偏移与误报回归 / merged_romfs 统一 INFO / control.nacp 显示版本兜底 / 无版本降 WARN / FileNames 列表）");
                     }
                     else if (mode == "test-nacp-fix")
                     {
@@ -2372,12 +2854,19 @@ class Program
                                       "8,\"" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("Minecraft Switch 2 Edition")) + "\"]]";
                         File.WriteAllText(Path.Combine(src, "nup-manifest.json"),
                             "{\"format\":\"NupEditor NUP extraction v1\",\"packages\":[{\"path\":\"base\",\"title_id\":\"04008A90274EC000\",\"version\":262144,\"kind\":1,\"flags\":1,\"metadata\":" + meta + "}]}");
-                        string nup = Path.Combine(src, "in.nup");
+                        string nup = Path.Combine(src, "in_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".nup");
                         NupArchive.Pack(src, nup, new PackOptions { Level = 3, Verify = true });
                         var before = NupCore.Inspect(nup);
                         var rep = NupDiagnostics.Run(nup);
-                        if (!rep.NeedNacpFix || !rep.Items.Any(x => x.Section == "NACP 完整性" && x.Level == DiagLevel.Fail))
-                            throw new Exception("缺 TLV 0002 应诊断 FAIL 并置 NeedNacpFix:\n" + string.Join("\n", rep.Lines));
+                        if (!rep.NeedNacpFix || !rep.HasRepairAction ||
+                            !rep.Items.Any(x => x.Section == "NACP 完整性" && x.Level == DiagLevel.Warn) ||
+                            !rep.Items.Any(x => x.Section == "语言掩码" && x.Level == DiagLevel.Info) ||
+                            rep.FailCount != 0 || rep.WarnCount != 1 ||
+                            !(rep.Items.LastOrDefault(x => x.Section == "结论")?.Title ?? "").Contains("未发现影响安装或启动的故障") ||
+                            !rep.Lines.Any(l => l.Contains("[! WARN] pkg0 meta 缺 TLV 0002")) ||
+                            !rep.Lines.Any(l => l.Contains("▶ 本页有可用修复")))
+                            throw new Exception("缺 TLV 0002 应诊断 WARN（橘色、非 FAIL）、结论橘色、保留 NeedNacpFix/HasRepairAction:\n" +
+                                                string.Join("\n", rep.Lines));
                         string dst = Path.Combine(root, "nacpfix.nup");
                         var plan = NupSurgicalFix.PlanFixNacp(nup, dst, 512, 1024);
                         if (!plan.CanExecute || !plan.DryRunLines.Any(l => l.Contains("0100D71004694000")))

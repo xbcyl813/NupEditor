@@ -130,8 +130,8 @@ namespace NupEditor
         private static void RequireSrc(string src, out NupInfo info)
         {
             info = NupCore.Inspect(src);
-            if (!info.SizeOk) throw new InvalidDataException("sb.file_size 与真实文件大小不符，请先修复原包");
-            if (!info.TocShaOk) throw new InvalidDataException("TOC SHA-256 不匹配，请先修复原包");
+            if (!info.SizeOk) throw new InvalidDataException(L10n.T("sb.file_size 与真实文件大小不符，请先修复原包"));
+            if (!info.TocShaOk) throw new InvalidDataException(L10n.T("TOC SHA-256 不匹配，请先修复原包"));
         }
 
         private static void FinalizeToc(SurgicalPlan plan, bool recomputeUuid)
@@ -161,7 +161,7 @@ namespace NupEditor
         {
             p.CanExecute = false;
             p.Reason = reason;
-            p.DryRunLines.Add("【结论】不可执行：" + reason);
+            p.DryRunLines.Add(L10n.T("【结论】不可执行：") + reason);
         }
 
         // ---------- DonorSource ----------
@@ -180,13 +180,13 @@ namespace NupEditor
             public static DonorSource Open(string path, string hintPath)
             {
                 path = Path.GetFullPath(path);
-                if (!File.Exists(path)) throw new FileNotFoundException("找不到 donor 文件", path);
+                if (!File.Exists(path)) throw new FileNotFoundException(L10n.T("找不到 donor 文件"), path);
                 var d = new DonorSource();
                 if (path.EndsWith(".nup", StringComparison.OrdinalIgnoreCase))
                 {
                     d.FromNup = true;
                     d._ar = NupArchive.Open(path);
-                    d._fi = ResolveIndex(d._ar, hintPath, "donor 包");
+                    d._fi = ResolveIndex(d._ar, hintPath, L10n.T("donor 包"));
                     var f = d._ar.Files[d._fi];
                     d.Size = (long)f.Size;
                     d.Codec = f.Codec;
@@ -254,7 +254,7 @@ namespace NupEditor
             public byte[] ReadStored()
             {
                 if (!FromNup || StoredLen > MaxCompressedPatch)
-                    throw new InvalidDataException("无法读取 donor 的原始 stored 字节");
+                    throw new InvalidDataException(L10n.T("无法读取 donor 的原始 stored 字节"));
                 byte[] buf = new byte[(int)StoredLen];
                 using var fs = new FileStream(_ar.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, CopyBuf);
                 fs.Position = (long)_ar.Files[_fi].Offset;
@@ -268,11 +268,11 @@ namespace NupEditor
         private static int ResolveIndex(NupArchive ar, string target, string scope)
         {
             if (string.IsNullOrWhiteSpace(target))
-                throw new InvalidDataException($"未指定{scope}目标文件");
+                throw new InvalidDataException(L10n.T("未指定{0}目标文件", (scope)));
             string t = target.Trim();
             if (t.StartsWith("#", StringComparison.Ordinal) && int.TryParse(t.Substring(1), out int idx))
             {
-                if (idx < 0 || idx >= ar.Files.Count) throw new InvalidDataException($"文件索引 #{idx} 越界（共 {ar.Files.Count} 条）");
+                if (idx < 0 || idx >= ar.Files.Count) throw new InvalidDataException(L10n.T("文件索引 #{0} 越界（共 {1} 条）", (idx), (ar.Files.Count)));
                 return idx;
             }
             var names = new Dictionary<int, string>();
@@ -285,7 +285,7 @@ namespace NupEditor
             {
                 int[] all = exact.Select(kv => kv.Key).Distinct().OrderBy(x => x).ToArray();
                 if (all.Length == 1) return all[0];
-                throw new InvalidDataException($"{scope}中路径 {t} 对应多条文件记录：{string.Join(", ", all.Select(x => "#" + x))}；请改用 #索引 指定");
+                throw new InvalidDataException(L10n.T("{0}中路径 {1} 对应多条文件记录：{2}；请改用 #索引 指定", (scope), (t), (string.Join(", ", all.Select(x => "#" + x)))));
             }
             string needle = t.Replace('\\', '/').TrimStart('/');
             var suffix = names.Where(kv => kv.Value.EndsWith("/" + needle, StringComparison.OrdinalIgnoreCase) ||
@@ -295,9 +295,9 @@ namespace NupEditor
             {
                 int[] all = suffix.Select(kv => kv.Key).Distinct().OrderBy(x => x).ToArray();
                 if (all.Length == 1) return all[0];
-                throw new InvalidDataException($"{scope}中 {t} 命中多个文件：{string.Join(", ", suffix.Take(6).Select(kv => "#" + kv.Key + " " + kv.Value))}；请写完整路径或 #索引");
+                throw new InvalidDataException(L10n.T("{0}中 {1} 命中多个文件：{2}；请写完整路径或 #索引", (scope), (t), (string.Join(", ", suffix.Take(6).Select(kv => "#" + kv.Key + " " + kv.Value)))));
             }
-            throw new FileNotFoundException($"{scope}中找不到文件 {t}", t);
+            throw new FileNotFoundException(L10n.T("{0}中找不到文件 {1}", (scope), (t)), t);
         }
 
         // ---------- A1: file-level replacement ----------
@@ -307,30 +307,30 @@ namespace NupEditor
             src = Path.GetFullPath(src);
             donorPath = Path.GetFullPath(donorPath);
             dst = Path.GetFullPath(dst);
-            if (SameFile(src, dst)) throw new InvalidDataException("修复必须输出为新文件，不能覆盖原件");
+            if (SameFile(src, dst)) throw new InvalidDataException(L10n.T("修复必须输出为新文件，不能覆盖原件"));
             RequireSrc(src, out var info);
             var p = new SurgicalPlan
             {
                 Kind = SurgicalKind.ReplaceFile,
                 SourcePath = src,
                 OutputPath = dst,
-                Title = "文件级定点替换",
+                Title = L10n.T("文件级定点替换"),
                 Info = info,
                 Toc = (byte[])info.Toc.Clone(),
                 Sb = (byte[])info.Sb.Clone(),
                 NewFileSize = info.Size,
             };
-            p.DryRunLines.Add("══ 文件级定点替换计划（只读，原件不动）══");
-            p.DryRunLines.Add($"源包: {src}");
-            p.DryRunLines.Add($"输出: {dst}");
+            p.DryRunLines.Add(L10n.T("══ 文件级定点替换计划（只读，原件保持不变）══"));
+            p.DryRunLines.Add(L10n.T("源包: {0}", (src)));
+            p.DryRunLines.Add(L10n.T("输出: {0}", (dst)));
             if (info.TocOffset != 0x80)
             {
-                Fail(p, "TOC 不在标准 0x80 位置；请先在「游戏诊断与修复」页做「TOC 前置修复」，再执行定点替换");
+                Fail(p, L10n.T("TOC 不在标准 0x80 位置；请先在「游戏诊断与修复」页做「TOC 前置修复」，再执行定点替换"));
                 return p;
             }
             using (var ar = NupArchive.Open(src))
             {
-                int fi = ResolveIndex(ar, target, "源包");
+                int fi = ResolveIndex(ar, target, L10n.T("源包"));
                 var f = ar.Files[fi];
                 var paths = new List<string>();
                 foreach (var pkg in ar.Packages)
@@ -342,15 +342,15 @@ namespace NupEditor
                 if (group.Any(g => ar.Files[g].Size != f.Size || ar.Files[g].Codec != f.Codec ||
                                   !(ar.Files[g].Sha?.SequenceEqual(f.Sha) ?? false)))
                 {
-                    Fail(p, $"物理 extent {f.Offset} 上的多条记录属性不一致，拒绝猜测");
+                    Fail(p, L10n.T("物理 extent {0} 上的多条记录属性不一致，拒绝猜测", (f.Offset)));
                     return p;
                 }
-                p.DryRunLines.Add($"目标: #{fi} {path}（被 {paths.Count} 个 pkg 引用；共享物理记录组：{string.Join(", ", group.Select(x => "#" + x))}）");
-                p.DryRunLines.Add($"原记录: size={f.Size:N0} stored={f.Stored:N0} codec={f.Codec} offset={f.Offset:N0} sha={Hex(f.Sha)}");
+                p.DryRunLines.Add(L10n.T("目标: #{0} {1}（被 {2} 个 pkg 引用；共享物理记录组：{3}）", (fi), (path), (paths.Count), (string.Join(", ", group.Select(x => "#" + x)))));
+                p.DryRunLines.Add(L10n.T("原记录: size={0} stored={1} codec={2} offset={3} sha={4}", L10n.Fmt((f.Size), "N0"), L10n.Fmt((f.Stored), "N0"), (f.Codec), L10n.Fmt((f.Offset), "N0"), (Hex(f.Sha))));
 
                 using var donor = DonorSource.Open(donorPath, path);
                 p.DryRunLines.Add($"donor: {donorPath}  size={donor.Size:N0} sha={Hex(donor.Sha)}" +
-                                  (donor.FromNup ? $" (nup 内 codec={donor.Codec})" : " (本地文件)"));
+                                  (donor.FromNup ? L10n.T(" (nup 内 codec={0})", (donor.Codec)) : L10n.T(" (本地文件)")));
 
                 var patch = new FilePatch
                 {
@@ -376,7 +376,7 @@ namespace NupEditor
                         patch.StreamSource = donor.MakeStreamFactory();
                         patch.StoreAsRawPayload = true;
                         patch.NewStored = f.Stored;
-                        p.DryRunLines.Add($"写入方式: 原地覆盖 {f.Stored:N0} B（流式，不整包读入内存）");
+                        p.DryRunLines.Add(L10n.T("写入方式: 原地覆盖 {0} B（流式，不整包读入内存）", L10n.Fmt((f.Stored), "N0")));
                     }
                     else
                     {
@@ -386,19 +386,19 @@ namespace NupEditor
                         patch.StreamSource = donor.MakeStreamFactory();
                         patch.StoreAsRawPayload = true;
                         p.NewFileSize = (long)(appendAt + patch.NewStored);
-                        p.DryRunLines.Add($"写入方式: 追加到 {appendAt:N0}（+{patch.NewStored:N0} B，原文件尾部新增 {Gb(p.NewFileSize - info.Size)}）");
+                        p.DryRunLines.Add(L10n.T("写入方式: 追加到 {0}（+{1} B，原文件尾部新增 {2}）", L10n.Fmt((appendAt), "N0"), L10n.Fmt((patch.NewStored), "N0"), (Gb(p.NewFileSize - info.Size))));
                     }
                 }
                 else if (f.Codec == 1)
                 {
                     if (donor.Size != (long)f.Size)
                     {
-                        Fail(p, "zstd 压缩记录只支持等长 payload 替换；尺寸不一致请走「解包 → 压制」");
+                        Fail(p, L10n.T("zstd 压缩记录只支持等长 payload 替换；尺寸不一致请走「解包 → 压制」"));
                         return p;
                     }
                     if (donor.Size > MaxCompressedPatch)
                     {
-                        Fail(p, $"zstd 压缩记录 {Gb(donor.Size)} 超过 {Gb(MaxCompressedPatch)} 安全上限，请走「解包 → 压制」");
+                        Fail(p, L10n.T("zstd 压缩记录 {0} 超过 {1} 安全上限，请走「解包 → 压制」", (Gb(donor.Size)), (Gb(MaxCompressedPatch))));
                         return p;
                     }
                     using (var ds = donor.OpenDecoded())
@@ -410,7 +410,7 @@ namespace NupEditor
                         if (comp.Length == (long)f.Stored)
                         {
                             patch.StoredBytes = comp;
-                            p.DryRunLines.Add($"写入方式: zstd 原地重压 {comp.Length:N0} B，与旧 stored 长度恰好吻合");
+                            p.DryRunLines.Add(L10n.T("写入方式: zstd 原地重压 {0} B，与旧 stored 长度恰好吻合", L10n.Fmt((comp.Length), "N0")));
                         }
                         else
                         {
@@ -421,7 +421,7 @@ namespace NupEditor
                             patch.NewStored = (ulong)comp.Length;
                             patch.StoredBytes = comp;
                             p.NewFileSize = (long)(appendAt + patch.NewStored);
-                            p.DryRunLines.Add($"写入方式: zstd 重压 {comp.Length:N0} B（旧 stored {f.Stored:N0} B），追加到 {appendAt:N0}；不留 slack，单帧合法");
+                            p.DryRunLines.Add(L10n.T("写入方式: zstd 重压 {0} B（旧 stored {1} B），追加到 {2}；不留 slack，单帧合法", L10n.Fmt((comp.Length), "N0"), L10n.Fmt((f.Stored), "N0"), L10n.Fmt((appendAt), "N0")));
                         }
                     }
                 }
@@ -429,20 +429,20 @@ namespace NupEditor
                 {
                     if (donor.Size != (long)f.Size || !donor.FromNup || donor.StoredLen != f.Stored)
                     {
-                        Fail(p, "codec=2（LZ4B）无通用编码器：仅支持从另一个 .nup 取同 size、同 stored 长度的完好记录等长替换；否则请走「解包 → 压制」");
+                        Fail(p, L10n.T("codec=2（LZ4B）无通用编码器：仅支持从另一个 .nup 取同 size、同 stored 长度的完好记录等长替换；否则请走「解包 → 压制」"));
                         return p;
                     }
                     if (donor.Size > MaxCompressedPatch)
                     {
-                        Fail(p, $"codec=2 记录 {Gb(donor.Size)} 超过 {Gb(MaxCompressedPatch)} 安全上限，请走「解包 → 压制」");
+                        Fail(p, L10n.T("codec=2 记录 {0} 超过 {1} 安全上限，请走「解包 → 压制」", (Gb(donor.Size)), (Gb(MaxCompressedPatch))));
                         return p;
                     }
                     patch.StoredBytes = donor.ReadStored();
-                    p.DryRunLines.Add($"写入方式: LZ4B 原始 stored 字节等长替换（{f.Stored:N0} B，无 slack 填充）");
+                    p.DryRunLines.Add(L10n.T("写入方式: LZ4B 原始 stored 字节等长替换（{0} B，无 slack 填充）", L10n.Fmt((f.Stored), "N0")));
                 }
                 else
                 {
-                    Fail(p, $"未知 codec={f.Codec}，拒绝修改");
+                    Fail(p, L10n.T("未知 codec={0}，拒绝修改", (f.Codec)));
                     return p;
                 }
 
@@ -457,9 +457,9 @@ namespace NupEditor
                 p.CanExecute = true;
                 p.Reason = null;
                 p.DryRunLines.Add("────────────────────────────────────────");
-                p.DryRunLines.Add($"摘要更新: {group.Count} 条 file record、TOC SHA-256" +
-                                  (p.NewFileSize != info.Size ? $"、sb.file_size={p.NewFileSize:N0}" : "") + "；UUID 不变");
-                p.DryRunLines.Add("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF");
+                p.DryRunLines.Add(L10n.T("摘要更新: {0} 条 file record、TOC SHA-256", (group.Count)) +
+                                  (p.NewFileSize != info.Size ? L10n.T("、sb.file_size={0}", L10n.Fmt(p.NewFileSize, "N0")) : "") + L10n.T("；UUID 不变"));
+                p.DryRunLines.Add(L10n.T("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF"));
                 return p;
             }
         }
@@ -472,47 +472,70 @@ namespace NupEditor
             while ((n = src.Read(buf, 0, buf.Length)) > 0)
             {
                 total += n;
-                if (total > expected) throw new InvalidDataException("donor payload 超出声明长度");
+                if (total > expected) throw new InvalidDataException(L10n.T("donor payload 超出声明长度"));
                 dst.Write(buf, 0, n);
             }
-            if (total != expected) throw new InvalidDataException($"donor payload 长度 {total} != {expected}");
+            if (total != expected) throw new InvalidDataException(L10n.T("donor payload 长度 {0} != {1}", (total), (expected)));
         }
 
         // ---------- A2: pkg.version == 0 ----------
 
+        // 显示版本常见形态：1.0.17、v1.0.5.1111（DAVE S2E 的 TLV 0004 / NACP 0x3060 实测）。
+        // 可选 v/V 前缀，3~4 段纯数字；第四段 build 号仅作校验，pkg.version 仍取前三段 24-bit。
+        // 显示版本字符串是否合法（与能否精确映射 24-bit pkg.version 解耦）：
+        // 可选 v/V 前缀 + 2~4 段纯数字，每段 <= 65535；允许《丝之歌》"1.0.30000" 这类 5 位 build 号，
+        // 也允许《上古卷轴4 重制版》"0.1" 这类两段版本。仅用于诊断判级与修复按钮启用。
+        public static bool IsDisplayVersion(string s)
+        {
+            if (string.IsNullOrWhiteSpace(s)) return false;
+            s = s.Trim();
+            if (s.Length > 1 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1).Trim();
+            var parts = s.Split('.');
+            if (parts.Length < 2 || parts.Length > 4) return false;
+            return parts.All(x => x.Length > 0 && x.All(char.IsDigit) &&
+                                  int.TryParse(x, out int n) && n <= 65535);
+        }
+
+        // 映射到 24-bit pkg.version (a<<16 | b<<8 | c)：
+        // 两段按 a.b.0；第三段或第四段 build 号超出 0..255 时按 a.b.0 近似（HOME 仍显示有效版本而非 0.0.0），
+        // 主/次版本超出 0..255 则不接受。调用方 PlanFixVersionZero 会在 dry-run 中说明近似映射。
         public static uint? ParseDisplayVersion(string s)
         {
-            if (string.IsNullOrWhiteSpace(s)) return null;
-            var parts = s.Trim().Split('.');
-            if (parts.Length != 3) return null;
-            if (!byte.TryParse(parts[0], out byte a) || !byte.TryParse(parts[1], out byte b) || !byte.TryParse(parts[2], out byte c))
-                return null;
+            if (!IsDisplayVersion(s)) return null;
+            s = s.Trim();
+            if (s.Length > 1 && (s[0] == 'v' || s[0] == 'V')) s = s.Substring(1).Trim();
+            var parts = s.Split('.');
+            int a = int.Parse(parts[0]), b = int.Parse(parts[1]);
+            if (a > 255 || b > 255) return null;
+            int c = parts.Length >= 3 ? int.Parse(parts[2]) : 0;
+            if (c > 255) c = 0;
             return (uint)((a << 16) | (b << 8) | c);
         }
 
         public static SurgicalPlan PlanFixVersionZero(string src, string dst, int excludePkgIndex = -1)
         {
             src = Path.GetFullPath(src); dst = Path.GetFullPath(dst);
-            if (SameFile(src, dst)) throw new InvalidDataException("修复必须输出为新文件，不能覆盖原件");
+            if (SameFile(src, dst)) throw new InvalidDataException(L10n.T("修复必须输出为新文件，不能覆盖原件"));
             RequireSrc(src, out var info);
             var p = new SurgicalPlan
             {
                 Kind = SurgicalKind.FixVersionZero,
-                SourcePath = src, OutputPath = dst, Title = "修复 HOME 版本 0.0.0",
+                SourcePath = src, OutputPath = dst, Title = L10n.T("修复 HOME 版本 0.0.0"),
                 Info = info, Toc = (byte[])info.Toc.Clone(), Sb = (byte[])info.Sb.Clone(),
                 NewFileSize = info.Size,
             };
-            p.DryRunLines.Add("══ 修复 pkg.version == 0（只读计划）══");
+            p.DryRunLines.Add(L10n.T("══ 修复 pkg.version == 0（只读计划）══"));
             var st = NupCore.Analyze(info, src);
             int displayPkg = st.NewestIndex >= 0 ? st.NewestIndex : st.BaseIndex;
             var zeroPkgs = info.Pkgs.Where(x => info.Pkgs.IndexOf(x) == displayPkg && x.Version == 0 && x.Kind <= 1 &&
                                                 info.Pkgs.IndexOf(x) != excludePkgIndex).ToList();
             if (zeroPkgs.Count == 0)
             {
-                Fail(p, "HOME 显示版本对应的 pkg 没有 version == 0，无需修复");
+                Fail(p, L10n.T("HOME 显示版本对应的 pkg 没有 version == 0，无需修复"));
                 return p;
             }
             var resolved = NupCore.Resolve(st);
+            using var ar = NupArchive.Open(src);
             byte[] nacp = resolved.Nacp;
             string versionText = resolved.DisplayVersion;
             if (!NupCore.IsValidDisplayVersion(versionText)) versionText = nacp != null ? NupCore.CStr(nacp, 0x3060, 0x10).Trim() : "";
@@ -528,10 +551,12 @@ namespace NupEditor
                     }
                 }
             }
+            if (!NupCore.IsValidDisplayVersion(versionText))
+                versionText = NupDiagnostics.ReadExefsNacpVersion(ar, displayPkg) ?? "";
             uint? ver = ParseDisplayVersion(versionText);
             if (ver == null)
             {
-                Fail(p, "无法从包内 NACP 0x3060 / TLV 0004 解析出 x.y.z 版本号；请先在「信息修改」页填写显示版本号");
+                Fail(p, L10n.T("无法从包内 NACP 0x3060 / TLV 0004 / exefs/control.nacp 解析出显示版本号（如 1.0.17 / v1.0.5.1111）；请先在「信息修改」页填写显示版本号"));
                 return p;
             }
             string publisher = null;
@@ -541,10 +566,13 @@ namespace NupEditor
                 for (int i = 0; i < 16; i++)
                     if (!string.IsNullOrWhiteSpace(titles[i, 1])) { publisher = titles[i, 1]; break; }
             }
-            p.DryRunLines.Add($"从包自身 NACP 读出版本号: {versionText} → 0x{ver.Value:X}");
+            p.DryRunLines.Add(L10n.T("从包自身 NACP 读出版本号: {0} → 0x{1}", (versionText), L10n.Fmt((ver.Value), "X")));
+            var vparts = versionText.Trim().TrimStart('v', 'V').Split('.');
+            if (vparts.Length >= 3 && int.TryParse(vparts[2], out int build) && build > 255)
+                p.DryRunLines.Add(L10n.T("显示版本 {0} 的 build 号超出 24-bit pkg.version 范围（0-255），将按 {1}.{2}.0 近似写入；如需精确显示请在「信息修改」页调整显示版本号",
+                    (versionText), (vparts[0]), (vparts[1])));
             p.DryRunLines.Add(donorLine(resolved));
 
-            using var ar = NupArchive.Open(src);
             foreach (var pkg in zeroPkgs)
             {
                 int idx = info.Pkgs.IndexOf(pkg);
@@ -558,7 +586,7 @@ namespace NupEditor
                 int z = tlvs.FindIndex(t => t.Type == 0x0000 && NupCore.IsNpdmPayload(t.Payload));
                 if (z >= 0 && !tlvs.Any(t => t.Type == 0x0001)) { tlvs[z].Type = 0x0001; changed = true; }
                 var packed = tlvs.Select(t => new Tlv(t.Type, t.Payload)).ToList();
-                p.DryRunLines.Add($"pkg{idx}: version 0x0 → 0x{ver.Value:X}（meta TLV {(changed ? "补齐 0002/0004/0006 并规范化 TLV 0000" : "无需补齐")}）");
+                p.DryRunLines.Add(L10n.T("pkg{0}: version 0x0 → 0x{1}（meta TLV {2}）", (idx), L10n.Fmt((ver.Value), "X"), ((changed ? L10n.T("补齐 0002/0004/0006 并规范化 TLV 0000") : L10n.T("无需补齐")))));
                 if (changed)
                 {
                     byte[] meta = NupCore.PackTlvs(packed);
@@ -568,20 +596,20 @@ namespace NupEditor
                     NupCore.PutU64(p.Toc, pkg.Rec + 0x20, off);
                     NupCore.PutU32(p.Toc, pkg.Rec + 0x28, (uint)meta.Length);
                     p.MetaWrites.Add(new MetaWrite { Offset = off, Data = meta,
-                        Note = $"pkg{idx} meta TLV ({meta.Length:N0} B，{(inplace ? "原地" : "尾部追加")})" });
-                    p.DryRunLines.Add($"  meta: {pkg.MetaSize:N0} → {meta.Length:N0} B，{(inplace ? "原地写入" : $"追加到 {off:N0}，sb.file_size={p.NewFileSize:N0}")}");
+                        Note = L10n.T("pkg{0} meta TLV ({1} B，{2})", (idx), L10n.Fmt((meta.Length), "N0"), ((inplace ? L10n.T("原地") : L10n.T("尾部追加")))) });
+                    p.DryRunLines.Add(L10n.T("  meta: {0} → {1} B，{2}", L10n.Fmt((pkg.MetaSize), "N0"), L10n.Fmt((meta.Length), "N0"), ((inplace ? L10n.T("原地写入") : L10n.T("追加到 {0}，sb.file_size={1}", L10n.Fmt((off), "N0"), L10n.Fmt((p.NewFileSize), "N0"))))));
                 }
             }
             FinalizeToc(p, true);
             p.CanExecute = true;
             p.DryRunLines.Add("────────────────────────────────────────");
-            p.DryRunLines.Add($"UUID 随 version 重算: {Hex(info.Uuid)} → {Hex(p.NewUuid)}；TOC SHA-256 同步更新");
-            p.DryRunLines.Add("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF");
+            p.DryRunLines.Add(L10n.T("UUID 随 version 重算: {0} → {1}；TOC SHA-256 同步更新", (Hex(info.Uuid)), (Hex(p.NewUuid))));
+            p.DryRunLines.Add(L10n.T("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF"));
             return p;
         }
 
         private static string donorLine(NupCore.ResolvedMeta r) =>
-            r?.Nacp != null ? $"donor NACP: {r.NacpSource}" : "donor NACP: 无";
+            r?.Nacp != null ? $"donor NACP: {r.NacpSource}" : L10n.T("donor NACP: 无");
 
         private sealed class NupCoreTlvCopy
         {
@@ -612,12 +640,12 @@ namespace NupEditor
             string seed = !string.IsNullOrWhiteSpace(titles[0, 0]) ? titles[0, 0]
                         : !string.IsNullOrWhiteSpace(titles[2, 0]) ? titles[2, 0] : "";
             if (string.IsNullOrWhiteSpace(seed))
-                throw new InvalidDataException("NACP 没有任何有效游戏名，无法为 13/14 槽填占位标题");
+                throw new InvalidDataException(L10n.T("NACP 没有任何有效游戏名，无法为 13/14 槽填占位标题"));
             var res = (byte[])nacp.Clone();
             for (int i = 13; i <= 14; i++)
                 if (string.IsNullOrWhiteSpace(titles[i, 0])) titles[i, 0] = seed;
             if (!NupCore.WriteNacpTitles(res, titles, packed))
-                throw new InvalidDataException("NACP 标题表写回失败（标题过长）");
+                throw new InvalidDataException(L10n.T("NACP 标题表写回失败（标题过长）"));
             NupCore.PutU32(res, 0x302C, mask | want);
             return res;
         }
@@ -627,16 +655,16 @@ namespace NupEditor
             if (kind != SurgicalKind.FixStartupUser && kind != SurgicalKind.AddChineseLangBits)
                 throw new ArgumentOutOfRangeException(nameof(kind));
             src = Path.GetFullPath(src); dst = Path.GetFullPath(dst);
-            if (SameFile(src, dst)) throw new InvalidDataException("修复必须输出为新文件，不能覆盖原件");
+            if (SameFile(src, dst)) throw new InvalidDataException(L10n.T("修复必须输出为新文件，不能覆盖原件"));
             RequireSrc(src, out var info);
             var p = new SurgicalPlan { Kind = kind, SourcePath = src, OutputPath = dst,
-                Title = kind == SurgicalKind.FixStartupUser ? "修复启动时选用户 (0x3025)" : "安全补中文语言位 (0x302C)",
+                Title = kind == SurgicalKind.FixStartupUser ? L10n.T("修复启动时选用户 (0x3025)") : L10n.T("安全补中文语言位 (0x302C)"),
                 Info = info, Toc = (byte[])info.Toc.Clone(), Sb = (byte[])info.Sb.Clone(), NewFileSize = info.Size };
-            p.DryRunLines.Add($"══ {p.Title}（只读计划）══");
-            p.DryRunLines.Add($"源包: {src}\n输出: {dst}");
+            p.DryRunLines.Add(L10n.T("══ {0}（只读计划）══", (p.Title)));
+            p.DryRunLines.Add(L10n.T("源包: {0}\n输出: {1}", (src), (dst)));
             if (info.TocOffset != 0x80)
             {
-                Fail(p, "TOC 不在标准 0x80 位置；请先做「TOC 前置修复」");
+                Fail(p, L10n.T("TOC 不在标准 0x80 位置；请先做「TOC 前置修复」"));
                 return p;
             }
             var st = NupCore.Analyze(info, src);
@@ -659,7 +687,7 @@ namespace NupEditor
                 NupCore.PutU32(p.Toc, pkg.Rec + 0x28, (uint)meta.Length);
                 p.MetaWrites.Add(new MetaWrite { Offset = off, Data = meta,
                     Note = $"pkg{tp.Index} TLV 0002 NACP" });
-                p.DryRunLines.Add($"pkg{tp.Index} meta TLV 0002: 需要修改（{(inplace ? "原地" : $"追加到 {off:N0}")}）");
+                p.DryRunLines.Add(L10n.T("pkg{0} meta TLV 0002: 需要修改（{1}）", (tp.Index), ((inplace ? L10n.T("原地") : L10n.T("追加到 {0}", L10n.Fmt((off), "N0"))))));
             }
             // Also patch NACP file records so meta TLV and internal control.nacp stay consistent.
             var seenGroups = new HashSet<(ulong, ulong)>();
@@ -682,18 +710,18 @@ namespace NupEditor
             if (tlvHits == 0 && fileHits == 0)
             {
                 Fail(p, kind == SurgicalKind.FixStartupUser
-                    ? "所有 NACP 的 0x3025 已为 1，无需修复"
-                    : "NACP 0x302C 已包含 zh-TW(13) 与 zh-CN(14)，无需修复");
+                    ? L10n.T("所有 NACP 的 0x3025 已为 1，无需修复")
+                    : L10n.T("NACP 0x302C 已包含 zh-TW(13) 与 zh-CN(14)，无需修复"));
                 return p;
             }
             if (kind == SurgicalKind.AddChineseLangBits)
-                p.DryRunLines.Add("注意：本修复只补系统语言候选与占位标题；若游戏代码有固定 6 语言槽映射，仍可能不显示中文（需按 skill 逆向 exefs）");
+                p.DryRunLines.Add(L10n.T("注意：本修复只补系统语言候选与占位标题；若游戏代码有固定 6 语言槽映射，仍可能不显示中文（需按 skill 逆向 exefs）"));
             FinalizeToc(p, false);
             p.CanExecute = true;
             p.DryRunLines.Add("────────────────────────────────────────");
-            p.DryRunLines.Add($"共修改 {tlvHits} 处 meta TLV 0002、{fileHits} 条 internal NACP 文件记录；TOC SHA-256" +
-                              (p.NewFileSize != info.Size ? $"、sb.file_size={p.NewFileSize:N0}" : "") + " 同步更新");
-            p.DryRunLines.Add("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF");
+            p.DryRunLines.Add(L10n.T("共修改 {0} 处 meta TLV 0002、{1} 条 internal NACP 文件记录；TOC SHA-256", (tlvHits), (fileHits)) +
+                              (p.NewFileSize != info.Size ? L10n.T("、sb.file_size={0}", L10n.Fmt(p.NewFileSize, "N0")) : "") + L10n.T(" 同步更新"));
+            p.DryRunLines.Add(L10n.T("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF"));
             return p;
         }
 
@@ -778,7 +806,7 @@ namespace NupEditor
             NupCore.PutU64(b, 0x3178, cj);
             NupCore.PutU64(b, 0x3180, cmax);
             BitConverter.GetBytes((ushort)16).CopyTo(b, 0x3188);
-            formula = $"save 0x3080/0x3088/0x3148/0x3150={saveMiB} MiB，temporary 0x3168=128 MiB；" +
+            formula = L10n.T("save 0x3080/0x3088/0x3148/0x3150={0} MiB，temporary 0x3168=128 MiB；", L10n.Fmt(saveMiB, "N0")) +
                       $"cache 0x3170={cacheMiB} MiB / 0x3178={cj / MiB} MiB / 0x3180={cmax / MiB} MiB / 0x3188=16";
             return b;
         }
@@ -786,18 +814,18 @@ namespace NupEditor
         public static SurgicalPlan PlanFixNacp(string src, string dst, int saveMiB, int cacheMiB)
         {
             if (saveMiB < 1 || saveMiB > 8192 || cacheMiB < 1 || cacheMiB > 8192)
-                throw new ArgumentOutOfRangeException(nameof(saveMiB), "存档/缓存容量须在 1..8192 MiB 之间");
+                throw new ArgumentOutOfRangeException(nameof(saveMiB), L10n.T("存档/缓存容量须在 1..8192 MiB 之间"));
             src = Path.GetFullPath(src); dst = Path.GetFullPath(dst);
-            if (SameFile(src, dst)) throw new InvalidDataException("修复必须输出为新文件，不能覆盖原件");
+            if (SameFile(src, dst)) throw new InvalidDataException(L10n.T("修复必须输出为新文件，不能覆盖原件"));
             RequireSrc(src, out var info);
             var p = new SurgicalPlan { Kind = SurgicalKind.FixNacp, SourcePath = src, OutputPath = dst,
-                Title = "完全补齐 NACP (TLV 0002 + 存档/缓存容量)",
+                Title = L10n.T("完全补齐 NACP (TLV 0002 + 存档/缓存容量)"),
                 Info = info, Toc = (byte[])info.Toc.Clone(), Sb = (byte[])info.Sb.Clone(), NewFileSize = info.Size };
-            p.DryRunLines.Add($"══ {p.Title}（只读计划）══");
-            p.DryRunLines.Add($"源包: {src}\n输出: {dst}");
+            p.DryRunLines.Add(L10n.T("══ {0}（只读计划）══", (p.Title)));
+            p.DryRunLines.Add(L10n.T("源包: {0}\n输出: {1}", (src), (dst)));
             if (info.TocOffset != 0x80)
             {
-                Fail(p, "TOC 不在标准 0x80 位置；请先做「TOC 前置修复」");
+                Fail(p, L10n.T("TOC 不在标准 0x80 位置；请先做「TOC 前置修复」"));
                 return p;
             }
             var st = NupCore.Analyze(info, src);
@@ -845,10 +873,10 @@ namespace NupEditor
                 }
             }
             bool npdmOwnerOk = TryReadNpdmSaveOwner(npdm, out ulong npdmOwner);
-            p.DryRunLines.Add($"身份来源: name={(name ?? "(无)")}, publisher={(publisher ?? "(无)")}, version={(version ?? "(无)")}");
+            p.DryRunLines.Add(L10n.T("身份来源: name={0}, publisher={1}, version={2}", ((name ?? L10n.T("(无)"))), ((publisher ?? L10n.T("(无)"))), ((version ?? L10n.T("(无)")))));
             if (string.IsNullOrEmpty(publisher))
-                p.DryRunLines.Add("注意: 包内无发行商（TLV 0006 与 NACP 均为空），TLV 0006 不补；不影响启动与存档容量");
-            p.DryRunLines.Add($"save_data_owner_id: {(npdmOwnerOk ? $"从 main.npdm ACI0 FAC 解析 0x{npdmOwner:X16}" : "NPDM 未解析到，回退自身 Title ID")}");
+                p.DryRunLines.Add(L10n.T("注意: 包内无发行商（TLV 0006 与 NACP 均为空），TLV 0006 不补；不影响启动与存档容量"));
+            p.DryRunLines.Add(L10n.T("save_data_owner_id: {0}", ((npdmOwnerOk ? L10n.T("从 main.npdm ACI0 FAC 解析 0x{0}", L10n.Fmt((npdmOwner), "X16")) : L10n.T("NPDM 未解析到，回退自身 Title ID")))));
 
             var nextByPkg = new Dictionary<int, byte[]>();
             var targets = st.Pkgs.Where(tp => ar.Packages[tp.Index].Kind <= 1 &&
@@ -856,7 +884,7 @@ namespace NupEditor
                  NacpCapacityIsFallback(tp.Tlvs.First(t => t.Type == 0x0002).Payload))).ToList();
             if (targets.Count == 0)
             {
-                Fail(p, "未检出缺失 TLV 0002 或存档/缓存容量不足的 base/update pkg，无需修复");
+                Fail(p, L10n.T("未检出缺失 TLV 0002 或存档/缓存容量不足的 base/update pkg，无需修复"));
                 return p;
             }
             foreach (var tp in targets)
@@ -866,7 +894,7 @@ namespace NupEditor
                 ulong owner = npdmOwnerOk ? npdmOwner : pid;
                 if (string.IsNullOrEmpty(name))
                 {
-                    Fail(p, $"pkg{idx} 缺少游戏名（TLV 0005 与 NACP 均为空）；请先在「信息修改/压制nup」页填写游戏名再执行");
+                    Fail(p, L10n.T("pkg{0} 缺少游戏名（TLV 0005 与 NACP 均为空）；请先在「信息修改/压制nup」页填写游戏名再执行", (idx)));
                     return p;
                 }
                 string ver = version;
@@ -879,7 +907,7 @@ namespace NupEditor
                 string formula;
                 byte[] nacp = BuildCompleteNacp(existing, name, publisher, ver, pid, owner, saveMiB, cacheMiB, out formula);
                 nextByPkg[idx] = nacp;
-                p.DryRunLines.Add($"pkg{idx} (0x{pid:X16}) TLV 0002: {(existing == null ? "缺失 → 新增 16 KiB 完整 control.nacp" : "容量不足 → 原地升级容量字段")}");
+                p.DryRunLines.Add(L10n.T("pkg{0} (0x{1}) TLV 0002: {2}", (idx), L10n.Fmt((pid), "X16"), ((existing == null ? L10n.T("缺失 → 新增 16 KiB 完整 control.nacp") : L10n.T("容量不足 → 原地升级容量字段")))));
                 p.DryRunLines.Add($"  {formula}");
                 if (existing == null)
                 {
@@ -903,7 +931,7 @@ namespace NupEditor
                 NupCore.PutU32(p.Toc, pkg.Rec + 0x28, (uint)meta.Length);
                 p.MetaWrites.Add(new MetaWrite { Offset = off, Data = meta,
                     Note = $"pkg{idx} meta TLV 0002/0004/0006 ({meta.Length:N0} B)" });
-                p.DryRunLines.Add($"  meta: {pkg.MetaSize:N0} → {meta.Length:N0} B，{(inplace ? "原地写入" : $"追加到 {off:N0}，sb.file_size={p.NewFileSize:N0}")}");
+                p.DryRunLines.Add(L10n.T("  meta: {0} → {1} B，{2}", L10n.Fmt((pkg.MetaSize), "N0"), L10n.Fmt((meta.Length), "N0"), ((inplace ? L10n.T("原地写入") : L10n.T("追加到 {0}，sb.file_size={1}", L10n.Fmt((off), "N0"), L10n.Fmt((p.NewFileSize), "N0"))))));
             }
             // Sync internal 16 KiB control.nacp file records so TLV and archive NACP agree.
             var seenGroups = new HashSet<(ulong, ulong)>();
@@ -929,13 +957,13 @@ namespace NupEditor
                 }
                 catch (InvalidDataException ex)
                 {
-                    p.DryRunLines.Add($"  file #{fi} {f.Name}: 跳过同步（{ex.Message}）");
+                    p.DryRunLines.Add(L10n.T("  file #{0} {1}: 跳过同步（{2}）", (fi), (f.Name), (ex.Message)));
                 }
             }
             p.DryRunLines.Add("────────────────────────────────────────");
-            p.DryRunLines.Add($"共补齐 {targets.Count} 个 pkg 的 meta TLV、同步 {fileHits} 条 internal NACP 文件记录；" +
-                              $"TOC SHA-256{(p.NewFileSize != info.Size ? $"、sb.file_size={p.NewFileSize:N0}" : "")} 同步更新，UUID 不变");
-            p.DryRunLines.Add("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF");
+            p.DryRunLines.Add(L10n.T("共补齐 {0} 个 pkg 的 meta TLV、同步 {1} 条 internal NACP 文件记录；", (targets.Count), (fileHits)) +
+                              L10n.T("TOC SHA-256{0} 同步更新，UUID 不变", ((p.NewFileSize != info.Size ? L10n.T("、sb.file_size={0}", L10n.Fmt(p.NewFileSize, "N0")) : ""))));
+            p.DryRunLines.Add(L10n.T("提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF"));
             FinalizeToc(p, false);
             p.CanExecute = true;
             return p;
@@ -988,11 +1016,11 @@ namespace NupEditor
             }
             else
             {
-                throw new InvalidDataException($"NACP 文件记录 #{fi} 使用 codec={f.Codec}，不支持自动同步；请手工处理或用「解包 → 压制」");
+                throw new InvalidDataException(L10n.T("NACP 文件记录 #{0} 使用 codec={1}，不支持自动同步；请手动处理或用「解包 → 压制」", (fi), (f.Codec)));
             }
             foreach (int gi in group)
                 PutFileRecord(toc, FileRecOffset(info, gi), patch.NewSize, patch.NewOffset, patch.NewStored, patch.NewSha);
-            lines.Add($"  file #{fi} {path}: codec={f.Codec} {(patch.InPlace ? "原地写入" : $"追加到 {patch.NewOffset:N0}")}，记录 sha 同步");
+            lines.Add(L10n.T("  file #{0} {1}: codec={2} {3}，记录 sha 同步", (fi), (path), (f.Codec), ((patch.InPlace ? L10n.T("原地写入") : L10n.T("追加到 {0}", L10n.Fmt((patch.NewOffset), "N0"))))));
             return patch;
         }
 
@@ -1002,15 +1030,15 @@ namespace NupEditor
             IProgress<int> pct = null, CancellationToken ct = default)
         {
             if (plan == null || !plan.CanExecute)
-                throw new InvalidDataException(plan?.Reason ?? "修复计划不可执行");
+                throw new InvalidDataException(plan?.Reason ?? L10n.T("修复计划不可执行"));
             void Report(int percent, string msg) { pct?.Report(percent); log?.Report(msg); }
             string src = plan.SourcePath, dst = plan.OutputPath;
-            if (SameFile(src, dst)) throw new InvalidDataException("不允许覆盖原件");
-            if (File.Exists(dst)) throw new IOException($"目标文件已存在，拒绝覆盖：{dst}");
+            if (SameFile(src, dst)) throw new InvalidDataException(L10n.T("不允许覆盖原件"));
+            if (File.Exists(dst)) throw new IOException(L10n.T("目标文件已存在，拒绝覆盖：{0}", (dst)));
             long srcSize = new FileInfo(src).Length;
             long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(dst))).AvailableFreeSpace;
             if (free < srcSize)
-                throw new IOException($"目标盘剩余空间 {Gb(free)} 小于源包 {Gb(srcSize)}，无法安全复制");
+                throw new IOException(L10n.T("目标盘剩余空间 {0} 小于源包 {1}，无法安全复制", (Gb(free)), (Gb(srcSize))));
 
             string dir = Path.GetDirectoryName(Path.GetFullPath(dst));
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
@@ -1018,7 +1046,7 @@ namespace NupEditor
             if (File.Exists(partial)) File.Delete(partial);
             try
             {
-                Report(0, $"复制源包到临时文件（{Gb(srcSize)}，原件只读）…");
+                Report(0, L10n.T("复制源包到临时文件（{0}，原件只读）…", (Gb(srcSize))));
                 using (var s = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, CopyBuf))
                 using (var d = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, CopyBuf))
                 {
@@ -1032,25 +1060,25 @@ namespace NupEditor
                         d.Write(buf, 0, n);
                         copied += n;
                         int cur = (int)(65.0 * copied / Math.Max(1, srcSize));
-                        if (cur != last) { last = cur; Report(cur, $"复制 {copied / 1e9:F2} / {srcSize / 1e9:F2} GB…"); }
+                        if (cur != last) { last = cur; Report(cur, L10n.T("复制 {0} / {1} GB…", L10n.Fmt((copied / 1e9), "F2"), L10n.Fmt((srcSize / 1e9), "F2"))); }
                     }
                     d.Flush(true);
                 }
 
-                Report(68, "写入定点改动…");
+                Report(68, L10n.T("写入定点改动…"));
                 using (var f = new FileStream(partial, FileMode.Open, FileAccess.Write, FileShare.None, CopyBuf))
                 {
                     foreach (var mw in plan.MetaWrites)
                     {
                         Check(ct);
-                        Report(70, "写入 " + mw.Note + "…");
+                        Report(70, L10n.T("写入 ") + mw.Note + "…");
                         f.Position = (long)mw.Offset;
                         f.Write(mw.Data, 0, mw.Data.Length);
                     }
                     foreach (var patch in plan.Patches)
                     {
                         Check(ct);
-                        Report(74, $"写入 {patch.Path}（#{patch.Index}，{(patch.InPlace ? "原地" : "追加")}）…");
+                        Report(74, L10n.T("写入 {0}（#{1}，{2}）…", (patch.Path), (patch.Index), ((patch.InPlace ? L10n.T("原地") : L10n.T("追加")))));
                         f.Position = (long)patch.NewOffset;
                         using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                         long written = 0;
@@ -1064,33 +1092,33 @@ namespace NupEditor
                                 Check(ct);
                                 written += n;
                                 if (written > (long)patch.NewSize)
-                                    throw new InvalidDataException("donor payload 超出新记录声明大小");
+                                    throw new InvalidDataException(L10n.T("donor payload 超出新记录声明大小"));
                                 if (patch.InPlace && written > (long)patch.NewStored)
-                                    throw new InvalidDataException("donor payload 超出原 extent 容量");
+                                    throw new InvalidDataException(L10n.T("donor payload 超出原 extent 容量"));
                                 sha.AppendData(buf, 0, n);
                                 f.Write(buf, 0, n);
                             }
-                            if (written != (long)patch.NewSize) throw new InvalidDataException("donor payload 长度不符");
+                            if (written != (long)patch.NewSize) throw new InvalidDataException(L10n.T("donor payload 长度不符"));
                         }
                         else if (patch.StoredBytes != null)
                         {
                             if (patch.StoredBytes.Length != (long)patch.NewStored)
-                                throw new InvalidDataException($"补丁 #{patch.Index} stored 长度与计划不符");
+                                throw new InvalidDataException(L10n.T("补丁 #{0} stored 长度与计划不符", (patch.Index)));
                             if (patch.StoreAsRawPayload)
                             {
                                 sha.AppendData(patch.StoredBytes, 0, patch.StoredBytes.Length);
                                 if (!sha.GetHashAndReset().SequenceEqual(patch.NewSha))
-                                    throw new InvalidDataException($"写入 {patch.Path} 时 payload SHA-256 与计划不符");
+                                    throw new InvalidDataException(L10n.T("写入 {0} 时 payload SHA-256 与计划不符", (patch.Path)));
                             }
                             f.Write(patch.StoredBytes, 0, patch.StoredBytes.Length);
                             written = patch.StoredBytes.Length;
                         }
                         else
                         {
-                            throw new InvalidDataException($"补丁 #{patch.Index} 缺少可执行数据");
+                            throw new InvalidDataException(L10n.T("补丁 #{0} 缺少可执行数据", (patch.Index)));
                         }
                         if (patch.StreamSource != null && !sha.GetHashAndReset().SequenceEqual(patch.NewSha))
-                            throw new InvalidDataException($"写入 {patch.Path} 时 payload SHA-256 与计划不符");
+                            throw new InvalidDataException(L10n.T("写入 {0} 时 payload SHA-256 与计划不符", (patch.Path)));
                         if (patch.NewStored > (ulong)written && patch.Codec != 1)
                         {
                             long pad = (long)(patch.NewStored - (ulong)written);
@@ -1098,7 +1126,7 @@ namespace NupEditor
                             while (pad > 0) { int take = (int)Math.Min(pad, zeros.Length); f.Write(zeros, 0, take); pad -= take; }
                         }
                     }
-                    Report(80, "写入 TOC 与 superblock（提交点）…");
+                    Report(80, L10n.T("写入 TOC 与 superblock（提交点）…"));
                     f.Position = (long)plan.Info.TocOffset;
                     f.Write(plan.Toc, 0, plan.Toc.Length);
                     f.Flush(true);
@@ -1107,10 +1135,10 @@ namespace NupEditor
                     f.Flush(true);
                 }
 
-                Report(82, "重新打开产物并全量复验（含非替换区 0 DIFF）…");
+                Report(82, L10n.T("重新打开产物并全量复验（含非替换区 0 DIFF）…"));
                 VerifyCommitted(src, partial, plan, log, pct, ct);
 
-                Report(99, "复验全部通过，原子提交新文件…");
+                Report(99, L10n.T("复验全部通过，原子提交新文件…"));
                 File.Move(partial, dst);
             }
             catch
@@ -1120,16 +1148,16 @@ namespace NupEditor
             }
 
             var res = new SurgicalResult { OutputPath = dst };
-            res.Lines.Add("══ 定点修复完成 ══");
-            res.Lines.Add("模式: 另存新文件（原件只读，未做任何修改）");
-            res.Lines.Add($"新文件: {dst}");
-            res.Lines.Add($"大小: {new FileInfo(dst).Length:N0} 字节");
-            res.Lines.Add($"操作: {plan.Title}");
+            res.Lines.Add(L10n.T("══ 定点修复完成 ══"));
+            res.Lines.Add(L10n.T("模式: 另存新文件（原件只读，未做任何修改）"));
+            res.Lines.Add(L10n.T("新文件: {0}", (dst)));
+            res.Lines.Add(L10n.T("大小: {0} 字节", L10n.Fmt((new FileInfo(dst).Length), "N0")));
+            res.Lines.Add(L10n.T("操作: {0}", (plan.Title)));
             foreach (var line in plan.DryRunLines.Where(x => !x.StartsWith("══")))
                 res.Lines.Add(line);
-            res.Lines.Add("复验: TOC SHA-256 / UUID / 文件大小 / 目录树 / 全量 SHA-256 / 非替换区逐字节 0 DIFF — 全部通过");
-            res.Lines.Add("OK — 静态校验通过；请按 SeedSwap 流程实机验证");
-            Report(100, "完成");
+            res.Lines.Add(L10n.T("复验: TOC SHA-256 / UUID / 文件大小 / 目录树 / 全量 SHA-256 / 非替换区逐字节 0 DIFF — 全部通过"));
+            res.Lines.Add(L10n.T("OK — 静态校验通过；请按 SeedSwap 流程实机验证"));
+            Report(100, L10n.T("完成"));
             return res;
         }
 
@@ -1137,15 +1165,15 @@ namespace NupEditor
             IProgress<string> log, IProgress<int> pct, CancellationToken ct)
         {
             var info = NupCore.Inspect(dst);
-            if (!info.SizeOk) throw new InvalidDataException("复验失败：sb.file_size 与文件大小不符");
-            if (!info.TocShaOk) throw new InvalidDataException("复验失败：TOC SHA-256 不匹配");
-            if (!info.Uuid.SequenceEqual(plan.NewUuid)) throw new InvalidDataException("复验失败：UUID 与重算值不符");
-            if (!info.Toc.SequenceEqual(plan.Toc)) throw new InvalidDataException("复验失败：TOC 与计划不一致");
+            if (!info.SizeOk) throw new InvalidDataException(L10n.T("复验失败：sb.file_size 与文件大小不符"));
+            if (!info.TocShaOk) throw new InvalidDataException(L10n.T("复验失败：TOC SHA-256 不匹配"));
+            if (!info.Uuid.SequenceEqual(plan.NewUuid)) throw new InvalidDataException(L10n.T("复验失败：UUID 与重算值不符"));
+            if (!info.Toc.SequenceEqual(plan.Toc)) throw new InvalidDataException(L10n.T("复验失败：TOC 与计划不一致"));
 
             using var a = NupArchive.Open(src, ct);
             using var b = NupArchive.Open(dst, ct);
             if (a.Packages.Count != b.Packages.Count || a.Files.Count != b.Files.Count)
-                throw new InvalidDataException("复验失败：pkg / 文件记录数量变化");
+                throw new InvalidDataException(L10n.T("复验失败：pkg / 文件记录数量变化"));
             var patched = plan.AllPatchedIndices;
             var bufA = new byte[CopyBuf];
             var bufB = new byte[CopyBuf];
@@ -1158,10 +1186,10 @@ namespace NupEditor
                 var fa = a.Files[i];
                 var fb = b.Files[i];
                 if (fa.Name != fb.Name || fa.Codec != fb.Codec || (!patched.Contains(i) && fa.Size != fb.Size))
-                    throw new InvalidDataException($"复验失败：文件 #{i} 名称/大小/codec 变化");
+                    throw new InvalidDataException(L10n.T("复验失败：文件 #{0} 名称/大小/codec 变化", (i)));
                 if (!patched.Contains(i) && (fa.Offset != fb.Offset || fa.Stored != fb.Stored ||
                                              !(fa.Sha?.SequenceEqual(fb.Sha) ?? false)))
-                    throw new InvalidDataException($"复验失败：非替换文件 #{i} 的记录发生变化");
+                    throw new InvalidDataException(L10n.T("复验失败：非替换文件 #{0} 的记录发生变化", (i)));
                 // 被替换的源文件可能本来就是损坏的（正是修复对象），不要去解码它
                 using var sa = patched.Contains(i) ? null : a.OpenFile(i);
                 using var sb2 = b.OpenFile(i);
@@ -1172,22 +1200,22 @@ namespace NupEditor
                     Check(ct);
                     int na = sa == null ? 0 : ReadSome(sa, bufA);
                     int nb = ReadSome(sb2, bufB);
-                    if (sa != null && na != nb) throw new InvalidDataException($"复验失败：文件 #{i} ({fb.Name}) 长度不一致");
+                    if (sa != null && na != nb) throw new InvalidDataException(L10n.T("复验失败：文件 #{0} ({1}) 长度不一致", (i), (fb.Name)));
                     if (nb <= 0) break;
                     sha.AppendData(bufB, 0, nb);
                     if (sa != null && !bufA.AsSpan(0, na).SequenceEqual(bufB.AsSpan(0, nb)))
-                        throw new InvalidDataException($"复验失败：非替换文件 #{i} ({fb.Name}) 与原件逐字节不一致");
+                        throw new InvalidDataException(L10n.T("复验失败：非替换文件 #{0} ({1}) 与原件逐字节不一致", (i), (fb.Name)));
                     lenA += na; lenB += nb;
                     done += nb;
                     int cur = 82 + (int)(16.0 * done / total);
                     if (cur > lastPct) { lastPct = cur; pct?.Report(Math.Min(98, cur)); }
                 }
                 if ((sa != null && lenA != (long)fa.Size) || lenB != (long)fb.Size)
-                    throw new InvalidDataException($"复验失败：文件 #{i} ({fb.Name}) 解压长度不符");
+                    throw new InvalidDataException(L10n.T("复验失败：文件 #{0} ({1}) 解压长度不符", (i), (fb.Name)));
                 if (!sha.GetHashAndReset().SequenceEqual(fb.Sha))
-                    throw new InvalidDataException($"复验失败：文件 #{i} ({fb.Name}) 全量 SHA-256 与记录摘要不符");
+                    throw new InvalidDataException(L10n.T("复验失败：文件 #{0} ({1}) 全量 SHA-256 与记录摘要不符", (i), (fb.Name)));
             }
-            log?.Report($"复验通过：{a.Files.Count} 条文件记录全量 SHA-256 吻合，非替换区逐字节 0 DIFF");
+            log?.Report(L10n.T("复验通过：{0} 条文件记录全量 SHA-256 吻合，非替换区逐字节 0 DIFF", (a.Files.Count)));
         }
 
         private static int ReadSome(Stream s, byte[] buf)

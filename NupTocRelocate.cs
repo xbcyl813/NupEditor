@@ -53,13 +53,13 @@ namespace NupEditor
             srcPath = Path.GetFullPath(srcPath);
             var info = NupCore.Inspect(srcPath);
             if (!info.SizeOk)
-                throw new InvalidDataException("sb.file_size 与文件实际大小不符，请先修复容器");
+                throw new InvalidDataException(L10n.T("sb.file_size 与文件实际大小不符，请先修复容器"));
             if (!info.TocShaOk)
-                throw new InvalidDataException("TOC SHA-256 不匹配，请先修复容器");
+                throw new InvalidDataException(L10n.T("TOC SHA-256 不匹配，请先修复容器"));
 
             ulong blobOff = BitConverter.ToUInt64(info.Sb, 0x38);
             if (blobOff < StandardTocOffset || blobOff > (ulong)info.Size)
-                throw new InvalidDataException("NUP blob 偏移无效");
+                throw new InvalidDataException(L10n.T("NUP blob 偏移无效"));
 
             var p = new TocRelocatePlan
             {
@@ -76,37 +76,37 @@ namespace NupEditor
             p.CanRelocate = p.Needed && p.TailToc &&
                             StandardTocOffset + info.TocSize <= blobOff;
             if (!p.Needed)
-                p.Reason = "TOC 已在标准 0x80 位置，无需前置修复";
+                p.Reason = L10n.T("TOC 已在标准 0x80 位置，无需前置修复");
             else if (!p.TailToc)
-                p.Reason = "TOC 不在文件尾部，不能按轻量方式移除尾部旧 TOC；请使用「解包 → 压制」重建标准布局";
+                p.Reason = L10n.T("TOC 不在文件尾部，不能按轻量方式移除尾部旧 TOC；请使用「解包 → 压制」重建标准布局");
             else if (StandardTocOffset + info.TocSize > blobOff)
-                p.Reason = "头部 0x80..blob_off 空间不足，无法容纳 TOC；请使用「解包 → 压制」重建标准布局";
+                p.Reason = L10n.T("头部 0x80..blob_off 空间不足，无法容纳 TOC；请使用「解包 → 压制」重建标准布局");
 
-            p.Lines.Add("══ TOC 前置修复分析（只读，原件未动）══");
-            p.Lines.Add($"文件: {srcPath}");
-            p.Lines.Add($"当前大小: {p.SourceSize:N0} B ({Gb(p.SourceSize)})");
-            p.Lines.Add($"TOC 偏移: {p.TocOffset:N0}  长度: {p.TocSize:N0} B   blob 偏移: {p.BlobOffset:N0}");
+            p.Lines.Add(L10n.T("══ TOC 前置修复分析（只读，原件保持不变）══"));
+            p.Lines.Add(L10n.T("文件: {0}", (srcPath)));
+            p.Lines.Add(L10n.T("当前大小: {0} B ({1})", L10n.Fmt((p.SourceSize), "N0"), (Gb(p.SourceSize))));
+            p.Lines.Add(L10n.T("TOC 偏移: {0}  长度: {1} B   blob 偏移: {2}", L10n.Fmt((p.TocOffset), "N0"), L10n.Fmt((p.TocSize), "N0"), L10n.Fmt((p.BlobOffset), "N0")));
             if (!p.Needed)
             {
-                p.Lines.Add("【结论】TOC 已在 0x80，无需修复");
+                p.Lines.Add(L10n.T("【结论】TOC 已在 0x80，无需修复"));
                 return p;
             }
             p.Lines.Add(p.TailToc
-                ? "TOC 位于文件尾部：SeedSwap 流式安装时读 TOC 会把读取位置推到文件末尾，导致 code/control 数据无法注册 stream cache。"
-                : "TOC 不在标准 0x80 位置，可能无法通过 MTP 流式安装。");
+                ? L10n.T("TOC 位于文件尾部：SeedSwap 流式安装时读 TOC 会把读取位置推到文件末尾，导致 code/control 数据无法注册 stream cache。")
+                : L10n.T("TOC 不在标准 0x80 位置，可能无法通过 MTP 流式安装。"));
             p.Lines.Add("────────────────────────────────────────");
             if (!p.CanRelocate)
             {
-                p.Lines.Add("【结论】不支持轻量 TOC 前置修复");
+                p.Lines.Add(L10n.T("【结论】不支持轻量 TOC 前置修复"));
                 p.Lines.Add(p.Reason);
             }
             else
             {
-                p.Lines.Add("【结论】建议进行 TOC 前置修复");
-                p.Lines.Add($"仅把 {p.TocSize:N0} B 的 TOC 搬到 0x80，同步更新 sb.toc_off=128 与 sb.file_size={p.NewSize:N0}；");
-                p.Lines.Add($"其余 {p.NewSize - p.BlobOffset:N0} B ({Gb(p.NewSize - p.BlobOffset)}) payload 逐字节原样拷贝，不解压、不重排。");
-                p.Lines.Add($"输出大小: {p.NewSize:N0} B ({Gb(p.NewSize)})，减少 {p.TocSize:N0} B（去掉末尾旧 TOC）。");
-                p.Lines.Add("完成后全量复验 TOC SHA-256、UUID、结构、file record SHA 与 payload SHA-256；原件始终只读。");
+                p.Lines.Add(L10n.T("【结论】建议进行 TOC 前置修复"));
+                p.Lines.Add(L10n.T("仅把 {0} B 的 TOC 搬到 0x80，同步更新 sb.toc_off=128 与 sb.file_size={1}；", L10n.Fmt((p.TocSize), "N0"), L10n.Fmt((p.NewSize), "N0")));
+                p.Lines.Add(L10n.T("其余 {0} B ({1}) payload 逐字节原样拷贝，不解压、不重排。", L10n.Fmt((p.NewSize - p.BlobOffset), "N0"), (Gb(p.NewSize - p.BlobOffset))));
+                p.Lines.Add(L10n.T("输出大小: {0} B ({1})，减少 {2} B（去掉末尾旧 TOC）。", L10n.Fmt((p.NewSize), "N0"), (Gb(p.NewSize)), L10n.Fmt((p.TocSize), "N0")));
+                p.Lines.Add(L10n.T("完成后全量复验 TOC SHA-256、UUID、结构、file record SHA 与 payload SHA-256；原件始终只读。"));
             }
             p.Lines.Add("────────────────────────────────────────");
             return p;
@@ -120,17 +120,17 @@ namespace NupEditor
             srcPath = Path.GetFullPath(srcPath);
             dstPath = Path.GetFullPath(dstPath);
             if (string.Equals(srcPath, dstPath, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("TOC 前置修复必须输出为新文件，不能覆盖原件");
+                throw new InvalidOperationException(L10n.T("TOC 前置修复必须输出为新文件，不能覆盖原件"));
             if (File.Exists(dstPath))
-                throw new IOException("输出文件已存在，拒绝覆盖：" + dstPath);
+                throw new IOException(L10n.T("输出文件已存在，拒绝覆盖：") + dstPath);
 
             var plan = Inspect(srcPath);
             if (!plan.CanRelocate)
-                throw new InvalidDataException(plan.Reason ?? "该布局不支持轻量 TOC 前置修复");
+                throw new InvalidDataException(plan.Reason ?? L10n.T("该布局不支持轻量 TOC 前置修复"));
 
             long free = new DriveInfo(Path.GetPathRoot(dstPath)).AvailableFreeSpace;
             if (free < plan.NewSize)
-                throw new IOException($"目标盘剩余空间不足：需要 {Gb(plan.NewSize)}，可用 {Gb(free)}");
+                throw new IOException(L10n.T("目标盘剩余空间不足：需要 {0}，可用 {1}", (Gb(plan.NewSize)), (Gb(free))));
 
             var info = NupCore.Inspect(srcPath);
             byte[] nsb = (byte[])info.Sb.Clone();
@@ -152,30 +152,30 @@ namespace NupEditor
                 using (var src = new FileStream(srcPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, IoBuf, FileOptions.RandomAccess))
                 using (var dst = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, IoBuf, FileOptions.SequentialScan))
                 {
-                    Report(0, "写入 superblock / TOC…");
+                    Report(0, L10n.T("写入 superblock / TOC…"));
                     dst.Write(nsb);
                     dst.Write(toc);
                     if (dst.Position != gapStart)
-                        throw new InvalidDataException("TOC 与 blob 区重叠或间隙计算错误");
+                        throw new InvalidDataException(L10n.T("TOC 与 blob 区重叠或间隙计算错误"));
 
                     long done = 0;
                     if (gapLen > 0)
                     {
-                        Report(2, "保留头部间隙原始字节…");
+                        Report(2, L10n.T("保留头部间隙原始字节…"));
                         CopyRange(src, dst, gapStart, gapLen, buf, ct);
                         done += gapLen;
                     }
-                    Report(3, "逐字节拷贝 payload（不解压、不重排）…");
+                    Report(3, L10n.T("逐字节拷贝 payload（不解压、不重排）…"));
                     CopyRange(src, dst, plan.BlobOffset, payloadLen, buf, ct, pct, done, totalCopy);
                     if (dst.Position != plan.NewSize)
-                        throw new InvalidDataException($"输出大小不符：{dst.Position:N0} != {plan.NewSize:N0}");
+                        throw new InvalidDataException(L10n.T("输出大小不符：{0} != {1}", L10n.Fmt((dst.Position), "N0"), L10n.Fmt((plan.NewSize), "N0")));
                     dst.Flush(true);
                 }
 
-                Report(92, "重新打开并全量复验（结构 / TOC SHA / UUID / payload SHA）…");
+                Report(92, L10n.T("重新打开并全量复验（结构 / TOC SHA / UUID / payload SHA）…"));
                 Verify(partial, srcPath, plan, toc, buf, progress, ct);
                 File.Move(partial, dstPath, false);
-                Report(100, "完成：" + dstPath);
+                Report(100, L10n.T("完成：") + dstPath);
                 return plan;
             }
             catch
@@ -228,15 +228,15 @@ namespace NupEditor
         {
             var chk = NupCore.Inspect(partial);
             if (!chk.SizeOk || chk.FileSize != (ulong)plan.NewSize)
-                throw new InvalidDataException("复验失败：输出 sb.file_size 不符");
+                throw new InvalidDataException(L10n.T("复验失败：输出 sb.file_size 不符"));
             if (chk.TocOffset != StandardTocOffset || !chk.TocShaOk)
-                throw new InvalidDataException("复验失败：TOC 未正确前置或摘要不符");
+                throw new InvalidDataException(L10n.T("复验失败：TOC 未正确前置或摘要不符"));
             if (!chk.Toc.AsSpan().SequenceEqual(origToc))
-                throw new InvalidDataException("复验失败：TOC 内容变化");
+                throw new InvalidDataException(L10n.T("复验失败：TOC 内容变化"));
             if (!chk.Uuid.AsSpan().SequenceEqual(NupCore.Inspect(srcPath).Uuid))
-                throw new InvalidDataException("复验失败：UUID 变化");
+                throw new InvalidDataException(L10n.T("复验失败：UUID 变化"));
             if (BitConverter.ToUInt64(chk.Sb, 0x38) != (ulong)plan.BlobOffset)
-                throw new InvalidDataException("复验失败：blob_off 变化");
+                throw new InvalidDataException(L10n.T("复验失败：blob_off 变化"));
 
             int fileCount;
             using (var arc = NupArchive.Open(partial, ct))
@@ -244,12 +244,12 @@ namespace NupEditor
             {
                 fileCount = arc.Files.Count;
                 if (arc.Packages.Count != ars.Packages.Count || fileCount != ars.Files.Count)
-                    throw new InvalidDataException("复验失败：pkg 或 file record 数量变化");
+                    throw new InvalidDataException(L10n.T("复验失败：pkg 或 file record 数量变化"));
                 for (int i = 0; i < fileCount; i++)
                 {
                     Check(ct);
                     if (!arc.Files[i].Sha.AsSpan().SequenceEqual(ars.Files[i].Sha))
-                        throw new InvalidDataException($"复验失败：file record {i} 的 SHA 变化");
+                        throw new InvalidDataException(L10n.T("复验失败：file record {0} 的 SHA 变化", (i)));
                 }
             }
 
@@ -261,9 +261,9 @@ namespace NupEditor
             byte[] a = ShaRange(src, start, len, buf, ct);
             byte[] b = ShaRange(dst, start, len, buf, ct);
             if (!a.AsSpan().SequenceEqual(b))
-                throw new InvalidDataException("复验失败：payload 全量 SHA-256 不一致");
-            progress?.Report($"复验通过：TOC @0x80 / TOC SHA-256 / UUID / {fileCount:N0} 条 file record SHA / " +
-                $"{len:N0} B 全量 payload SHA-256 ({Convert.ToHexString(b).ToLowerInvariant()}) 均一致");
+                throw new InvalidDataException(L10n.T("复验失败：payload 全量 SHA-256 不一致"));
+            progress?.Report(L10n.T("复验通过：TOC @0x80 / TOC SHA-256 / UUID / {0} 条 file record SHA / ", L10n.Fmt((fileCount), "N0")) +
+                L10n.T("{0} B 全量 payload SHA-256 ({1}) 均一致", L10n.Fmt((len), "N0"), (Convert.ToHexString(b).ToLowerInvariant())));
         }
     }
 }

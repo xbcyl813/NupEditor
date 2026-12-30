@@ -26,14 +26,14 @@ namespace NupEditor
         // with quality stepping down until <= MaxBytes.
         public static IconResult Process(string imagePath)
         {
-            if (!File.Exists(imagePath)) throw new FileNotFoundException("图标文件不存在", imagePath);
+            if (!File.Exists(imagePath)) throw new FileNotFoundException(L10n.T("图标文件不存在"), imagePath);
             return ProcessBytes(File.ReadAllBytes(imagePath));
         }
 
         // Same pipeline for in-memory image bytes (used by online icon lookup).
         public static IconResult ProcessBytes(byte[] data)
         {
-            if (data == null || data.Length == 0) throw new InvalidDataException("图片数据为空");
+            if (data == null || data.Length == 0) throw new InvalidDataException(L10n.T("图片数据为空"));
             using var msSrc = new MemoryStream(data);
             using var src = Image.FromStream(msSrc);
             int side = Math.Min(src.Width, src.Height);
@@ -63,7 +63,7 @@ namespace NupEditor
             // Last resort: lowest quality even if slightly over (rare).
             byte[] last = EncodeJpeg(bitmap, 40);
             if (last.Length > MaxBytes)
-                throw new InvalidDataException($"图标无法压缩到 {MaxBytes} 字节以内（当前 {last.Length}）");
+                throw new InvalidDataException(L10n.T("图标无法压缩到 {0} 字节以内（当前 {1}）", (MaxBytes), (last.Length)));
             return new IconResult { Jpeg = last, Width = TargetSize, Height = TargetSize, Quality = 40 };
         }
 
@@ -74,7 +74,7 @@ namespace NupEditor
             ImageCodecInfo jpegCodec = null;
             foreach (var c in codec)
                 if (c.MimeType == "image/jpeg") { jpegCodec = c; break; }
-            if (jpegCodec == null) throw new InvalidOperationException("系统缺少 JPEG 编码器");
+            if (jpegCodec == null) throw new InvalidOperationException(L10n.T("系统缺少 JPEG 编码器"));
             using var ep = new EncoderParameters(1);
             ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
             bitmap.Save(ms, jpegCodec, ep);

@@ -16,6 +16,8 @@
     <Compile Include="../IconProcessor.cs" Link="IconProcessor.cs" />
     <Compile Include="../TitleIdLookup.cs" Link="TitleIdLookup.cs" />
     <Compile Include="../Form1.cs" Link="Form1.cs" />
+    <Compile Include="../L10n.cs" Link="L10n.cs" />
+    <Compile Include="../L10n.Dict.cs" Link="L10n.Dict.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
