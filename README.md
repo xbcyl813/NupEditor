@@ -18,7 +18,7 @@
   - 修复尾部目录位置问题，改善部分游戏安装报错；头部空间不足时可改用文件重组。
   - 按需开启全量文件校验，逐文件核对包内数据。
 - **游戏文件重组**：按标准顺序重新整理包内文件，解决带 DLC / Switch 2 Edition 游戏的安装或识别问题；另存与压制前会提示是否需要重组，原件始终只读。
-- **双语显示与结果提示**：界面中英双语、自动跟随系统语言，右上角可随时切换；存档、缓存设置提供悬停说明；诊断结果按严重程度用绿、橘、红区分，仅在出现警告或错误时提示可用修复，需要处理的重组结论醒目显示。
+- **双语显示与结果提示**：界面中英双语、自动跟随系统语言，右上角可随时切换；英文界面优先显示英文游戏名，中文界面优先显示简体中文游戏名；存档、缓存设置提供悬停说明；诊断结果按严重程度用绿、橘、红区分，仅在出现警告或错误时提示可用修复，需要处理的重组结论醒目显示。
 
 ## 运行要求
 
@@ -34,7 +34,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-单文件版产物为 `publish-single\NupEditor.exe`（v1.0.5 Release 附件为 1,011,941 B / 约 988 KB，SHA256 `95df12a09ef72718741b7d0c36c0c4d20977dedb5fde20c57d16483d4d82d73f`；需已安装 .NET 8 Desktop Runtime x64）。
+单文件版产物为 `publish-single\NupEditor.exe`（v1.0.5 Release 附件为 1,011,941 B / 约 988 KB，SHA256 `31121a0991f3ea437f46b5534c8ef00837712d237ffe4acdd5311b06cf50e632`；需已安装 .NET 8 Desktop Runtime x64）。
 
 ### GitHub Release 自动构建
 

@@ -18,7 +18,7 @@ The window title is `NUP 管理器 v1.0.5  2026-12-30`; the assembly and executa
   - Fixing tail-directory layout issues that can cause installation errors; file reordering is suggested when there is not enough room.
   - Opt-in full file verification to check every file in the package when needed.
 - **Game file reordering**: Rearranges files in the standard order to fix installation or recognition issues in games with DLC / Switch 2 Edition; prompts before save-as and packing when reordering is needed, and always keeps source files read-only.
-- **Bilingual UI and clear results**: Chinese / English interface that follows the system language and can be switched anytime from the top-right corner; hover hints for the Save and Cache settings; diagnostic conclusions highlighted in green, orange and red by severity, with repair hints shown only when warnings or errors are present and reordering advice clearly highlighted.
+- **Bilingual UI and clear results**: Chinese / English interface that follows the system language and can be switched anytime from the top-right corner; prefers the English game title in English mode and the Simplified Chinese title in Chinese mode; hover hints for the Save and Cache settings; diagnostic conclusions highlighted in green, orange and red by severity, with repair hints shown only when warnings or errors are present and reordering advice clearly highlighted.
 
 ## Requirements
 
@@ -34,7 +34,7 @@ dotnet build NupEditor.csproj -c Release
 dotnet publish NupEditor.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish-single
 ```
 
-The single-file output is `publish-single\NupEditor.exe` (v1.0.5 Release asset: 1,011,941 B / ~988 KB, SHA256 `95df12a09ef72718741b7d0c36c0c4d20977dedb5fde20c57d16483d4d82d73f`; requires .NET 8 Desktop Runtime x64 to be installed).
+The single-file output is `publish-single\NupEditor.exe` (v1.0.5 Release asset: 1,011,941 B / ~988 KB, SHA256 `31121a0991f3ea437f46b5534c8ef00837712d237ffe4acdd5311b06cf50e632`; requires .NET 8 Desktop Runtime x64 to be installed).
 
 ### Automated GitHub Release builds
 

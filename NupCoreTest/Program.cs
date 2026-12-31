@@ -240,10 +240,15 @@ class Program
 
         static int Main(string[] args)
         {
+            string testCfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NupEditor", "lang.txt");
+            string savedCfg = File.Exists(testCfg) ? File.ReadAllText(testCfg) : null;
             try
             {
-                // 回归断言以中文原文为基准：英文 CI runner 上先加载词典再固定中文，
-                // 不写 lang.txt，避免影响用户配置；test-l10n 会自行重判系统语言。
+                // 回归断言以中文原文为基准：临时将 lang.txt 固定为中文（避免 Form1 构造时
+                // L10n.Init() 重新读取用户手动选择的英文配置），退出时恢复原配置；
+                // test-l10n 会自行重判系统语言并恢复到这里设定的中文。
+                Directory.CreateDirectory(Path.GetDirectoryName(testCfg));
+                File.WriteAllText(testCfg, "zh");
                 L10n.Init();
                 L10n.Lang = "zh";
                 if (args.Length >= 1 && args[0] == "test-ui-dump")
@@ -879,13 +884,49 @@ class Program
                     if (System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(saveBox), "[\\u4e00-\\u9fff]") ||
                         System.Text.RegularExpressions.Regex.IsMatch(nacpTip.GetToolTip(cacheBox), "[\\u4e00-\\u9fff]"))
                         throw new Exception("英文模式下存档/缓存 ToolTip 残留中文: SAVE=" + nacpTip.GetToolTip(saveBox).Replace("\n", " | ") + "  CACHE=" + nacpTip.GetToolTip(cacheBox).Replace("\n", " | "));
+                    // 英文模式下语言名、NACP 说明、容器页高危警示均不得残留中文（切换语言后实时刷新）
+                    var enLangs = (System.Windows.Forms.DataGridView)F("dgvLangs");
+                    var enFields = (System.Windows.Forms.DataGridView)F("dgvFields");
+                    var enWarn = ((System.Windows.Forms.TableLayoutPanel)((System.Windows.Forms.TabControl)F("editTabs")).TabPages[3].Controls[0]).Controls[0];
+                    if (enLangs.Rows[0].Cells[0].Value.ToString() != "en-US American English")
+                        throw new Exception("英文模式下语言列未翻译: " + enLangs.Rows[0].Cells[0].Value);
+                    if (System.Text.RegularExpressions.Regex.IsMatch(enFields.Rows[0].Cells[4].Value.ToString(), "[\\u4e00-\\u9fff]") ||
+                        !enFields.Rows[0].Cells[4].Value.ToString().Contains("All zeros"))
+                        throw new Exception("英文模式下 NACP 说明列未翻译: " + enFields.Rows[0].Cells[4].Value);
+                    if (System.Text.RegularExpressions.Regex.IsMatch(enWarn.Text, "[\\u4e00-\\u9fff]") ||
+                        !enWarn.Text.Contains("High risk") || !enWarn.Text.Contains("Blank = no change"))
+                        throw new Exception("英文模式下高危警示残留中文: " + enWarn.Text.Replace("\n", " | "));
+                    // 全控件扫描：英文模式下除程序标题与语言下拉框外，界面文本与表格单元格均不得残留中文
+                    var logBox = (Control)F("txtLog");
+                    void ScanZh(Control root)
+                    {
+                        if (root.Tag as string != "L10N_LOCK" && root != f && root != logBox &&
+                            System.Text.RegularExpressions.Regex.IsMatch(root.Text ?? "", "[\\u4e00-\\u9fff]"))
+                            throw new Exception("英文模式控件残留中文: " + root.GetType().Name + " " + root.Name +
+                                (root is System.Windows.Forms.ComboBox ccb ? " items=[" + string.Join(" / ", ccb.Items.Cast<object>()) + "]" : "") +
+                                " = " + root.Text.Replace("\n", " | "));
+                        if (root is System.Windows.Forms.ComboBox cb)
+                            foreach (var it in cb.Items)
+                                if (it is string s && s != "中文" && System.Text.RegularExpressions.Regex.IsMatch(s, "[\\u4e00-\\u9fff]"))
+                                    throw new Exception("英文模式下拉框残留中文: " + s);
+                        if (root is System.Windows.Forms.DataGridView dg)
+                            foreach (System.Windows.Forms.DataGridViewRow row in dg.Rows)
+                                foreach (System.Windows.Forms.DataGridViewCell cell in row.Cells)
+                                    if (cell.Value is string cs && System.Text.RegularExpressions.Regex.IsMatch(cs, "[\\u4e00-\\u9fff]"))
+                                        throw new Exception("英文模式表格残留中文: " + dg.Name + " = " + cs);
+                        foreach (Control ch in root.Controls) ScanZh(ch);
+                    }
+                    ScanZh(f);
                     cmbLang.SelectedIndex = 0;
                     if (L10n.Lang != "zh" || topTabs.TabPages[2].Text != "游戏诊断与修复" ||
                         apply.Text != "应用（修改游戏信息）" ||
                         cmbLang.Items[2].ToString() != "跟随系统" ||
                         !nacpTip.GetToolTip(saveBox).Contains("含义：") ||
-                        !nacpTip.GetToolTip(cacheBox).Contains("建议值："))
-                        throw new Exception("切回中文未恢复（含 ToolTip）");
+                        !nacpTip.GetToolTip(cacheBox).Contains("建议值：") ||
+                        enLangs.Rows[0].Cells[0].Value.ToString() != "en-US 美式英语" ||
+                        !enFields.Rows[0].Cells[4].Value.ToString().Contains("多数真机包全 0") ||
+                        !enWarn.Text.Contains("⚠ 高危：改 title_id"))
+                        throw new Exception("切回中文未恢复（含 ToolTip、语言列、NACP 说明、高危警示）");
                     // 切到「跟随系统」：按操作系统 UI 语言自动判定并刷新界面
                     cmbLang.SelectedIndex = 2;
                     string sysLang = L10n.DetectSystemLang();
@@ -937,7 +978,52 @@ class Program
                         L10n.Init();
                         if (L10n.Lang != "zh" || !L10n.Auto || File.Exists(cfgPath))
                             throw new Exception("跟随系统应恢复按系统语言判定并清除手动记录");
-                        Console.WriteLine("PASS: 中英双语诊断报告（无中文残留）+ 标题保持中文 + 词典占位符校验 + 启动自动判定系统语言/手动优先/跟随系统");
+                        // 英文界面优先显示英文游戏名（PR #1 移植）：LanguagePreference 与 Resolve / TLV0009 随语言切换
+                        var nacp = new byte[NupCore.NacpSize];
+                        nacp[NupCore.NacpTitlesFormat] = 0;
+                        void SetTitle(int slot, string name, string pub)
+                        {
+                            int e = slot * 0x300;
+                            var nb = System.Text.Encoding.UTF8.GetBytes(name);
+                            var pb = System.Text.Encoding.UTF8.GetBytes(pub ?? "");
+                            nb.CopyTo(nacp, e);
+                            pb.CopyTo(nacp, e + 0x200);
+                        }
+                        SetTitle(0, "Super Mario Bros.", "Nintendo");
+                        SetTitle(14, "超级马力欧", "任天堂");
+                        var stx = new NupCore.NupStructure();
+                        stx.Pkgs.Add(new NupCore.NupPkgMeta { Index = 0, Nacp = nacp });
+                        stx.BaseIndex = 0; stx.NewestIndex = 0;
+                        L10n.Lang = "zh";
+                        if (NupCore.LanguagePreference[0] != 14 || NupCore.LanguagePreference[1] != 13)
+                            throw new Exception("中文界面应优先简中/繁中名称槽");
+                        var zhResolved = NupCore.Resolve(stx);
+                        if (zhResolved.NameSlot != 14 || zhResolved.Name != "超级马力欧")
+                            throw new Exception("中文界面未优先显示中文游戏名: slot=" + zhResolved.NameSlot + " name=" + zhResolved.Name);
+                        L10n.Lang = "en";
+                        if (NupCore.LanguagePreference[0] != 0 || NupCore.LanguagePreference[1] != 1)
+                            throw new Exception("英文界面应优先英语名称槽");
+                        var enResolved = NupCore.Resolve(stx);
+                        if (enResolved.NameSlot != 0 || enResolved.Name != "Super Mario Bros.")
+                            throw new Exception("英文界面未优先显示英文游戏名: slot=" + enResolved.NameSlot + " name=" + enResolved.Name);
+                        if (L10n.T("按 Title ID 查询") != "Look up by Title ID" ||
+                            L10n.T("已填入语言页 {0} 个语言槽的官方名称", 16) != "Filled 16 official language slots on the Languages page.")
+                            throw new Exception("PR #1 采纳的译文未生效");
+                        // TLV 0009 本地化名称同样随界面语言选择
+                        var stLoc = new NupCore.NupStructure();
+                        var pmLoc = new NupCore.NupPkgMeta { Index = 0 };
+                        pmLoc.LocalizedNames = new List<NupCore.LocalizedEntry>
+                        {
+                            new NupCore.LocalizedEntry { Tag = "en-us", Value = System.Text.Encoding.UTF8.GetBytes("English Title") },
+                            new NupCore.LocalizedEntry { Tag = "zh-cn", Value = System.Text.Encoding.UTF8.GetBytes("中文标题") },
+                        };
+                        stLoc.Pkgs.Add(pmLoc); stLoc.BaseIndex = 0; stLoc.NewestIndex = 0;
+                        if (NupCore.Resolve(stLoc).Name != "English Title")
+                            throw new Exception("英文界面 TLV0009 未优先英文名称");
+                        L10n.Lang = "zh";
+                        if (NupCore.Resolve(stLoc).Name != "中文标题")
+                            throw new Exception("中文界面 TLV0009 未优先中文名称");
+                        Console.WriteLine("PASS: 中英双语诊断报告（无中文残留）+ 标题保持中文 + 词典占位符校验 + 启动自动判定系统语言/手动优先/跟随系统 + 英文界面优先英文游戏名 + PR 译文采纳");
                     }
                     finally
                     {
@@ -2995,6 +3081,15 @@ class Program
         {
             Console.WriteLine("ERROR: " + ex);
             return 1;
+        }
+        finally
+        {
+            try
+            {
+                if (savedCfg == null) { if (File.Exists(testCfg)) File.Delete(testCfg); }
+                else File.WriteAllText(testCfg, savedCfg);
+            }
+            catch { }
         }
     }
 }

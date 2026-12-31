@@ -133,7 +133,7 @@ namespace NupEditor
             En["SeedSwap HOME 会用全 0 NACP 合成 control 并按 control_fix() 兜底（account save 256/128 MiB、cache 64/16 MiB）；"] = "SeedSwap HOME synthesizes control with an all-zero NACP and applies control_fix() fallback (account save 256/128 MiB, cache 64/16 MiB);";
             En["SeedSwap select_merged_romfs 复刻：{0}/4 个 System/ 标记 → merged_romfs={1}"] = "SeedSwap select_merged_romfs replica: {0}/4 System/ markers → merged_romfs={1}";
             En["SeedSwap 仅从 pkg root 遍历，不影响读取，通常为修复/替换 pkg 后的旧节点残留；如需清理可用「解包 → 压制」重建"] = "SeedSwap traverses only from pkg roots; does not affect reading, usually leftover nodes after repairing/replacing a pkg; rebuild with \"Extract → Pack\" to clean up";
-            En["SeedSwap 可正常定位 S1 下层（完整游戏 + 升级叠加）"] = "SeedSwap can locate the S1 under layer correctly (base game + upgrade stacked)";
+            En["SeedSwap 可正常定位 S1 下层（完整游戏 + 升级叠加）"] = "SeedSwap can locate the S1 under layer (full game + upgrade overlay)";
             En["SeedSwap 安装时会逐文件校验摘要，损坏文件会报 'fails its checksum: the dump is damaged'"] = "SeedSwap verifies every file digest during installation; damaged files report 'fails its checksum: the dump is damaged'";
             En["SeedSwap 安装此文件时会报 'fails its checksum: the dump is damaged'；"] = "SeedSwap will report 'fails its checksum: the dump is damaged' when installing this file;";
             En["SeedSwap 安装该游戏时，会在 Switch 2 主机上进行文件重组再安装，会占用双倍空间（TF 卡库副本 + HOME 副本）。"] = "When installing this game, SeedSwap reorganizes files on the Switch 2 console before installing, consuming double the space (TF card library copy + HOME copy).";
@@ -142,7 +142,7 @@ namespace NupEditor
             En["SeedSwap 角色"] = "SeedSwap role";
             En["TOC SHA-256 不匹配，请先修复原包"] = "TOC SHA-256 mismatch; repair the original package first";
             En["TOC SHA-256 不匹配，请先修复容器"] = "TOC SHA-256 mismatch; repair the container first";
-            En["TOC SHA-256 已重算；仅 superblock / TOC 变更，payload 逐字节不变；原件未改动"] = "TOC SHA-256 recomputed; only superblock / TOC changed, payload bytes unchanged; original file left unchanged";
+            En["TOC SHA-256 已重算；仅 superblock / TOC 变更，payload 逐字节不变；原件未改动"] = "TOC SHA-256 recomputed; only superblock / TOC changed, payload byte-for-byte unchanged; original untouched";
             En["TOC SHA-256 校验失败"] = "TOC SHA-256 verification failed";
             En["TOC SHA-256{0} 同步更新，UUID 不变"] = "TOC SHA-256{0} synced, UUID unchanged";
             En["TOC SHA256 校验失败，请先修复原包"] = "TOC SHA256 verification failed; repair the original package first";
@@ -302,6 +302,7 @@ namespace NupEditor
             En["▶ 本页有可用修复：可按上方各检查点给出的处置建议点本页对应修复按钮；所有修复均先 dry-run 预览并另存新文件，原件保持不变"] = "▶ Repairs available on this tab: follow the recommendations at each checkpoint and click the corresponding repair button; all repairs first show a dry-run preview and save to a new file, leaving the original file unchanged";
             En["⚠ 原地修改风险提示 ⚠\n\n"] = "⚠ In-place modification risk ⚠\n\n";
             En["⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\n"] = "⚠ High risk: changing title_id / kind changes the install identity and must match the NPDM signature; a wrong value may prevent booting.\n";
+            En["⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\nversion 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\n留空 = 不改。改 title_id/version/kind 后程序会自动重算容器 UUID。"] = "⚠ High risk: changing title_id / kind changes the install identity and must match the NPDM signature; a wrong value may prevent booting.\nversion encoding = (major<<16)|(minor<<8)|micro, e.g. 1.0.12 = 0x1000C. Changing the version makes HOME treat it as a newer install.\nBlank = no change. Changing title_id/version/kind automatically recomputes container UUID.";
             En["。SeedSwap 通过 MTP 流式安装时先读 TOC 会把读取位置推到该偏移，位于其前的 code/control 数据无法注册 stream cache，"] = ". During SeedSwap MTP streaming install, reading the TOC first moves the read position to that offset, so preceding code/control data cannot be registered in the stream cache,";
             En["「支持」= 写入 supported_languages 掩码；勾选的语言必须有有效游戏名（填「新名字」或沿用「当前名字」，发行商可留空）；联网查询会自动勾选官方返回的语言位。想让 HOME 显示中文名：勾选 zh-CN(14)/zh-TW(13) 并填中文名。"] = "\"Supported\" = write the supported_languages mask; checked languages must have a valid title (fill \"New Name\" or keep \"Current Name\", publisher may be blank); online lookup automatically checks official language bits. To show a Chinese name on HOME: check zh-CN(14)/zh-TW(13) and enter a Chinese title.";
             En["「支持」勾选 = 写入 supported_languages 掩码；「新名字 / 新发行商」留空 = 沿用基础名 / 原值。"] = "Checking \"Supported\" = write the supported_languages mask; leaving \"New Name / New Publisher\" blank = keep base name / original value.";
@@ -346,7 +347,7 @@ namespace NupEditor
             En["保留头部间隙原始字节…"] = "Preserving original bytes of header gap…";
             En["信息修改/压制nup"] = "Edit Info / Pack NUP";
             En["修复 HOME 版本 0.0.0"] = "Fix HOME version 0.0.0";
-            En["修复 S2E under 命名空间"] = "Fix S2E under Namespace";
+            En["修复 S2E under 命名空间"] = "Repair S2E under namespace";
             En["修复: pkg{0} 0x{1} → 0x{2}"] = "Fix: pkg{0} 0x{1} → 0x{2}";
             En["修复中…"] = "Repairing…";
             En["修复后容器校验失败"] = "Container verification failed after repair";
@@ -472,7 +473,7 @@ namespace NupEditor
             En["可能报 'A code/control range was read before the stream cache was ready'。"] = "May report 'A code/control range was read before the stream cache was ready'.";
             En["可通过seedswap串流安装，不占用额外空间。"] = "Can be stream-installed via SeedSwap without extra space.";
             En["合并式 S2E 包（走 merged_romfs），不属 §8.1 命名空间错误"] = "Merged S2E package (uses merged_romfs), not the §8.1 namespace fault";
-            En["名字[{0}]: {1}"] = "Title[{0}]: {1}";
+            En["名字[{0}]: {1}"] = "Name[{0}]: {1}";
             En["名称池偏移越界"] = "Name pool offset out of bounds";
             En["名称：{0}\n"] = "Name: {0}\n";
             En["否则需重新获取干净来源后压制"] = "Otherwise obtain a clean source and pack again";
@@ -494,7 +495,7 @@ namespace NupEditor
             En["图片数据为空"] = "Image data is empty";
             En["在本地保存图标文件副本（勾选时，从网络下载的图标同时保存到程序目录下的 icon 文件夹）"] = "Save a local copy of the icon (when checked, icons downloaded from the web are also saved to the icon folder under the program directory)";
             En["基础信息"] = "Basic Info";
-            En["基础信息已载入：游戏名={0}；发行商={1}；显示版本={2}"] = "Basic info loaded: Title={0}; Publisher={1}; Display version={2}";
+            En["基础信息已载入：游戏名={0}；发行商={1}；显示版本={2}"] = "Basic info loaded: game name={0}; publisher={1}; display version={2}";
             En["填入后仍需点「应用」（NUP 文件方式）或「压制」（游戏文件夹方式）才会写入修改结果。是否继续？"] = "After filling in, click \"Apply\" (NUP file mode) or \"Pack\" (game folder mode) to write the changes. Continue?";
             En["增容估算为纯 TOC 计算（不读 payload），精确到字节；重组输出将全量复验 SHA-256 与 meta TLV，原件始终只读。"] = "The size increase estimate is computed purely from the TOC (without reading payload), accurate to the byte; the reordered output will be fully re-verified for SHA-256 and meta TLV, and the original is always read-only.";
             En["处理中…"] = "Processing…";
@@ -572,7 +573,7 @@ namespace NupEditor
             En["定点修复失败: "] = "Surgical repair failed: ";
             En["文件替换计划已生成：核对无误后点「执行文件替换」"] = "File replacement plan generated; review and click \"Run File Replacement\"";
             En["文件替换：勾选全量 SHA-256 后可选择校验失败的文件，或手填内部路径 / #索引；来源文件可为同游戏旧版本 .nup 或本地完好文件，不能与当前诊断包相同。"] = "File replacement: check \"Full SHA-256 Verification\" to select files that failed verification, or enter an internal path / #index; the source file can be an older .nup of the same game or a local intact file, and must not be the package being diagnosed.";
-            En["实际 {0}，按 pkg 重算 {1}"] = "Actual {0}, recomputed by pkg {1}";
+            En["实际 {0}，按 pkg 重算 {1}"] = "Actual {0}, recomputed from pkgs {1}";
             En["容器"] = "Container";
             En["容器 / pkg 记录"] = "Container / pkg records";
             En["容器字段已载入 pkg{0}（{1}）：title=0x{2} ver=0x{3} kind={4} flags=0x{5}"] = "Container fields loaded for pkg{0} ({1}): title=0x{2} ver=0x{3} kind={4} flags=0x{5}";
@@ -583,7 +584,7 @@ namespace NupEditor
             En["将并行查询 Title ID {0} 的 4 个任天堂官方商店（US / GB / JP / HK）与官方商店索引，\n"] = "Querying 4 official Nintendo stores (US / GB / JP / HK) and official store index in parallel for Title ID {0},\n";
             En["将输出新文件：\n{0}\n\n原件保持不变；提交前会全量复验 SHA-256 与非替换区逐字节 0 DIFF。确定执行吗？"] = "Output new file:\n{0}\n\nOriginal file left unchanged; full SHA-256 and 0 DIFF outside replaced region will be re-verified before commit. Execute?";
             En["就绪"] = "Ready";
-            En["就绪：选择 NUP 后自动分析"] = "Ready: select a NUP for automatic analysis";
+            En["就绪：选择 NUP 后自动分析"] = "Ready: analysis runs automatically after selecting a NUP";
             En["尾部追加"] = "Append at end";
             En["已保存图标副本: "] = "Saved icon copy: ";
             En["已切换为「NUP 文件」方式：请选择 .nup 文件，修改后点「应用（修改游戏信息）」"] = "Switched to \"NUP file\" mode: select a .nup file, then click \"Apply (Modify Game Info)\"";
@@ -600,9 +601,9 @@ namespace NupEditor
             En["已取消诊断"] = "Diagnostics cancelled";
             En["已取消，临时文件已清理"] = "Cancelled, temporary files cleaned up";
             En["已填入发行商: "] = "Publisher filled: ";
-            En["已填入游戏名（{0}）: {1}"] = "Title filled ({0}): {1}";
-            En["已填入语言页 {0} 个语言槽的官方名称"] = "Filled official titles for {0} language slots";
-            En["已声明支持但名称为空: {0}"] = "Declared supported but title empty: {0}";
+            En["已填入游戏名（{0}）: {1}"] = "Filled game name ({0}): {1}";
+            En["已填入语言页 {0} 个语言槽的官方名称"] = "Filled {0} official language slots on the Languages page.";
+            En["已声明支持但名称为空: {0}"] = "Declared supported but name is empty: {0}";
             En["已按完整结构加载全部编辑页（基础 / 语言 / 高级字段 / 容器）；解包页与诊断页已同步 NUP 路径"] = "Loaded all edit tabs with full structure (Basic / Languages / Advanced Fields / Container); Extract and Diagnostics tabs synced with the NUP path";
             En["已按完整结构加载全部编辑页；修改暂存在内存，点「压制」时写入新 NUP，源文件夹不修改"] = "Loaded all edit tabs with full structure; changes are held in memory and written to a new NUP when packing; source folder is not modified";
             En["已清空高级字段的新值"] = "Cleared new values of advanced fields";
@@ -654,7 +655,7 @@ namespace NupEditor
             En["找不到来源文件"] = "Source file not found";
             En["按 HOME 顺序排列 pkg，禁止跨 title 共享 extent"] = "Order pkgs by HOME order; prohibit cross-title extent sharing";
             En["按 NPDM 的 namespace（0x{0}）同步改全部 pkg title_id、NACP 内所有自身 ID、UUID 与 TOC SHA；不要改 NPDM 明文 ACI0"] = "Update all pkg title_ids, all self IDs in NACP, UUID and TOC SHA according to NPDM namespace (0x{0}); do not modify NPDM plaintext ACI0";
-            En["按 Title ID 查询"] = "Lookup by Title ID";
+            En["按 Title ID 查询"] = "Look up by Title ID";
             En["损坏的 TLV @ {0}"] = "Corrupted TLV @ {0}";
             En["提交前全量复验"] = "Full verify before commit";
             En["提交前复验: 结构 / TOC SHA / UUID / 全量 SHA-256 / 非替换区与原件逐字节 0 DIFF"] = "Pre-commit verification: structure / TOC SHA / UUID / full SHA-256 / 0 DIFF outside replaced region vs original";
@@ -742,9 +743,9 @@ namespace NupEditor
             En["模式: 原地修改（原文件已直接更新，无备份）"] = "Mode: in-place modification (original file updated directly, no backup)";
             En["模式: 另存新文件（原件只读，未做任何修改）"] = "Mode: save as new file (original file read-only, unmodified)";
             En["模式: 备份新文件（原件只读）"] = "Mode: backup new file (original file read-only)";
-            En["正在分析 NUP 文件结构（只读，不读游戏内容）…"] = "Analyzing NUP file structure (read-only, game content not read)…";
+            En["正在分析 NUP 文件结构（只读，不读游戏内容）…"] = "Analyzing NUP file structure (read-only, no game content read)…";
             En["正在分析压制结构（只读，仅读文件指纹，可点「取消压制」中止）…"] = "Analyzing pack structure (read-only, fingerprints only; click \"Cancel pack\" to abort)…";
-            En["正在判断文件结构并估算增容（只读，不读游戏内容）…"] = "Analyzing file structure and estimating size increase (read-only, game content not read)…";
+            En["正在判断文件结构并估算增容（只读，不读游戏内容）…"] = "Checking file structure and estimating growth (read-only, no game content read)…";
             En["正在并行查询 4 个任天堂官方商店…"] = "Querying 4 official Nintendo stores in parallel…";
             En["正在按减少主机安装空间占用策略重组另存文件（源文件不修改）…"] = "Reordering and saving as a new file to reduce console install footprint (source file not modified)…";
             En["没有检测到改动：请修改游戏名、发行商、版本、图标或其他字段"] = "No changes detected: modify the game title, publisher, version, icon or other fields";
@@ -756,7 +757,7 @@ namespace NupEditor
             En["清空所有新值"] = "Clear all new values";
             En["游戏名"] = "Game title";
             En["游戏名:"] = "Game title:";
-            En["游戏名过长（上限 511 字节 UTF-8）"] = "Game title too long (limit 511 UTF-8 bytes)";
+            En["游戏名过长（上限 511 字节 UTF-8）"] = "Game name too long (limit 511 bytes UTF-8).";
             En["游戏名：{0}（来源：{1}）\n"] = "Game title: {0} (source: {1})\n";
             En["游戏文件夹"] = "Game folder";
             En["游戏文件夹:"] = "Game folder:";
@@ -772,7 +773,7 @@ namespace NupEditor
             En["源文件夹不存在: "] = "Source folder does not exist: ";
             En["源文件结构预检: {0}  backwards={1}  max_gap={2} (上限 {3})"] = "Source file structure pre-check: {0}  backwards={1}  max_gap={2} (limit {3})";
             En["版本一致性"] = "Version consistency";
-            En["版本号过长（<16 字节）"] = "Version string too long (<16 bytes)";
+            En["版本号过长（<16 字节）"] = "Display version too long (limit 15 bytes).";
             En["版本四处不一致：pkg.version={0}，TLV 0004={1}，NACP 0x3060={2}，System/Version.txt={3}"] = "Version mismatch in four places: pkg.version={0}, TLV 0004={1}, NACP 0x3060={2}, System/Version.txt={3}";
             En["版本四处核对：pkg.version={0}；TLV 0004 / NACP 0x3060 / Version.txt 均一致或不存在"] = "Version checked in four places: pkg.version={0}; TLV 0004 / NACP 0x3060 / Version.txt are all consistent or absent";
             En["物理 extent {0} 上的多条记录属性不一致，拒绝猜测"] = "Inconsistent attributes on multiple records sharing physical extent {0}; refusing to guess";
@@ -865,7 +866,7 @@ namespace NupEditor
             En["语言"] = "Language";
             En["语言 / 掩码"] = "Languages / Mask";
             En["语言 {0} 发行商过长（上限 255 字节）"] = "Language {0} publisher too long (limit 255 bytes)";
-            En["语言 {0} 名字过长（上限 511 字节）"] = "Language {0} title too long (limit 511 bytes)";
+            En["语言 {0} 名字过长（上限 511 字节）"] = "Language {0} name too long (limit 511 bytes).";
             En["语言[{0}]发行商"] = "Language[{0}] publisher";
             En["语言[{0}]名字"] = "Language[{0}] title";
             En["语言掩码"] = "Language mask";
@@ -955,7 +956,7 @@ namespace NupEditor
             En["重组后结构预检未通过，拒绝写入。"] = "Post-reorder structure pre-check failed; refusing to write.";
             En["重组失败"] = "Reorder failed";
             En["重组失败: "] = "Reorder failed: ";
-            En["重组并复验（另存新文件）"] = "Reorder and verify (save as new file)";
+            En["重组并复验（另存新文件）"] = "Reorder and re-verify (save as new file)";
             En["重组策略完成：另存文件已按 HOME 单调顺序排列，SeedSwap 可直接串流安装"] = "Reorder strategy complete: output is ordered by HOME monotonic order, SeedSwap can stream-install directly";
             En["重组策略（减少主机空间占用）：按 HOME 顺序排列 pkg，展开跨 title 共享 {0} 个文件（多占 {1} 字节）"] = "Reorder strategy (reduce console space): order pkgs by HOME, expand {0} cross-title shared files ({1} extra bytes)";
             En["错误"] = "Error";

@@ -201,6 +201,13 @@ public partial class Form1 : Form
                 L10n.SetLang(cmbLang.SelectedIndex == 2 ? "auto" : cmbLang.SelectedIndex == 1 ? "en" : "zh");
                 cmbLang.Items[2] = L10n.T("跟随系统");
                 L10n.ApplyTo(this);
+                RefreshDynamicL10n();
+                if (txtLog != null)
+                {
+                    int sel = txtLog.SelectionStart;
+                    txtLog.Text = L10n.TranslateLog(txtLog.Text);
+                    txtLog.SelectionStart = Math.Min(sel, txtLog.TextLength);
+                }
                 ApplyTips();
                 cmbLang.BringToFront();
             }
@@ -1056,7 +1063,7 @@ public partial class Form1 : Form
         dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("新值（留空不改）"), FillWeight = 110 });
         dgvFields.Columns.Add(new DataGridViewTextBoxColumn { HeaderText = L10n.T("说明"), ReadOnly = true, FillWeight = 260 });
         foreach (var f in NupCore.NacpFields)
-            dgvFields.Rows.Add(f.Key, "0x" + f.Offset.ToString("X4"), "", "", f.Label + " — " + f.Note);
+            dgvFields.Rows.Add(f.Key, "0x" + f.Offset.ToString("X4"), "", "", NupCore.FieldLabel(f) + " — " + NupCore.FieldNote(f));
         // 离开单元格前先校验新值，非法则阻止离开并明确提示
         dgvFields.CellValidating += (s, e) =>
         {
@@ -1113,9 +1120,9 @@ public partial class Form1 : Form
         var stack = MakeStack();
         page.Controls.Add(stack);
 
-        var warn = MakeLabel(L10n.T("⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\n") +
-                   L10n.T("version 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\n") +
-                   L10n.T("留空 = 不改。改 title_id/version/kind 后程序会自动重算容器 UUID。"), true);
+        var warn = MakeLabel(L10n.T("⚠ 高危：改 title_id / kind 会改变安装身份，必须与 NPDM 签名一致，改错可能无法启动。\n" +
+                   "version 编码 = (major<<16)|(minor<<8)|micro，例如 1.0.12 = 0x1000C。改版本会让 HOME 认为装了新版本。\n" +
+                   "留空 = 不改。改 title_id/version/kind 后程序会自动重算容器 UUID。"), true);
         warn.ForeColor = Color.Firebrick;
         AddStack(stack, warn, 84);
         stack.RowStyles.Add(new RowStyle(SizeType.Absolute, RowH + 4));
@@ -2271,7 +2278,7 @@ public partial class Form1 : Form
         if (dgvFields != null)
             for (int i = 0; i < NupCore.NacpFields.Length; i++)
             { dgvFields.Rows[i].Cells[2].Value = ""; dgvFields.Rows[i].Cells[3].Value = ""; }
-        cmbTargetPkg?.Items.Clear();
+        if (cmbTargetPkg != null) { cmbTargetPkg.Items.Clear(); cmbTargetPkg.Text = ""; }
         autoOutputPath = null; savedOutputText = null;
         SetOutputPath("", true);
     }
@@ -2571,6 +2578,50 @@ public partial class Form1 : Form
         txtFlags.ForeColor = SystemColors.WindowText;
         containerLoaded = true;
         Log(L10n.T("容器字段已载入 pkg{0}（{1}）：title=0x{2} ver=0x{3} kind={4} flags=0x{5}", (st.PrimaryIndex), (st.Pkgs[st.PrimaryIndex].Role), L10n.Fmt((p.TitleId), "X16"), L10n.Fmt((p.Version), "X"), (p.Kind), L10n.Fmt((p.Flags), "X2")));
+    }
+
+    /// <summary>切换语言后刷新表格单元格等不随控件 Text 自动翻译的动态内容。</summary>
+    private void RefreshDynamicL10n()
+    {
+        if (dgvLangs != null && dgvLangs.Rows.Count == 16)
+        {
+            var names = NupCore.LangNames;
+            for (int i = 0; i < 16; i++) dgvLangs.Rows[i].Cells[0].Value = names[i];
+        }
+        if (dgvFields != null && dgvFields.Rows.Count == NupCore.NacpFields.Length)
+        {
+            for (int i = 0; i < NupCore.NacpFields.Length; i++)
+            {
+                var f = NupCore.NacpFields[i];
+                dgvFields.Rows[i].Cells[4].Value = NupCore.FieldLabel(f) + " — " + NupCore.FieldNote(f);
+            }
+        }
+        if (cmbTargetPkg != null && currentStructure != null)
+        {
+            int sel = cmbTargetPkg.SelectedIndex;
+            PopulateTargetCombo(currentStructure);
+            if (sel >= 0 && sel < cmbTargetPkg.Items.Count) cmbTargetPkg.SelectedIndex = sel;
+        }
+        // 英文界面优先显示英文游戏名：切换语言后按当前语言重新解析已加载的 NUP，
+        // 仅当基础信息未被用户手动改动时同步刷新名称/发行商，避免覆盖未保存的编辑。
+        if (currentStructure != null && currentResolved != null)
+        {
+            var prev = currentResolved;
+            var rr = NupCore.Resolve(currentStructure);
+            currentResolved = rr;
+            if (txtName != null && (txtName.Text == prev.Name || txtName.ForeColor == Color.Gray))
+            {
+                baselineName = rr.Name;
+                txtName.Text = string.IsNullOrEmpty(rr.Name) ? L10n.T("输入 HOME 显示的游戏名（填进 16 个语言槽）") : rr.Name;
+                txtName.ForeColor = string.IsNullOrEmpty(rr.Name) ? Color.Gray : SystemColors.WindowText;
+            }
+            if (txtPublisher != null && (txtPublisher.Text == prev.Publisher || txtPublisher.ForeColor == Color.Gray))
+            {
+                baselinePublisher = rr.Publisher;
+                txtPublisher.Text = string.IsNullOrEmpty(rr.Publisher) ? L10n.T("（可留空，保留原值）") : rr.Publisher;
+                txtPublisher.ForeColor = string.IsNullOrEmpty(rr.Publisher) ? Color.Gray : SystemColors.WindowText;
+            }
+        }
     }
 
     /// <summary>设置或刷新所有悬浮提示（随语言切换同步更新）。</summary>

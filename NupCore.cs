@@ -60,48 +60,59 @@ namespace NupEditor
     public static class NupCore
     {
         // 16 language slots, index matches the bit position in supported_languages.
-        public static readonly string[] LangNames =
+        // 保留中文原文作为词条 key，按当前界面语言实时翻译，避免静态初始化时冻结语言。
+        private static readonly string[] LangNamesZh =
         {
-            L10n.T("en-US 美式英语"), L10n.T("en-GB 英式英语"), L10n.T("ja 日语"), L10n.T("fr 法语"),
-            L10n.T("de 德语"), L10n.T("es-419 拉美西语"), L10n.T("es 西语"), L10n.T("it 意大利语"),
-            L10n.T("nl 荷兰语"), L10n.T("fr-CA 加拿大法语"), L10n.T("pt 葡萄牙语"), L10n.T("ru 俄语"),
-            L10n.T("ko 韩语"), L10n.T("zh-TW 繁体中文"), L10n.T("zh-CN 简体中文"), L10n.T("pt-BR 巴西葡语"),
+            "en-US 美式英语", "en-GB 英式英语", "ja 日语", "fr 法语",
+            "de 德语", "es-419 拉美西语", "es 西语", "it 意大利语",
+            "nl 荷兰语", "fr-CA 加拿大法语", "pt 葡萄牙语", "ru 俄语",
+            "ko 韩语", "zh-TW 繁体中文", "zh-CN 简体中文", "pt-BR 巴西葡语",
         };
+        public static string[] LangNames => Array.ConvertAll(LangNamesZh, s => L10n.T(s));
 
-        // HOME 展示名优先顺序：简中/繁中/英语优先，其次其余有内容的语言槽
-        public static readonly int[] LanguagePreference =
+        // HOME 展示名优先顺序：随界面语言变化（英文界面优先英语槽 0/1，中文界面优先简中 14 / 繁中 13），
+        // 其次其余有内容的语言槽。来自社区 PR #1 的改进，按当前 L10n.Lang 实时取值。
+        private static readonly int[] LangPrefZh =
         {
             14, 13, 0, 1, 2, 3, 4, 12, 5, 6, 7, 8, 9, 10, 11, 15
         };
+        private static readonly int[] LangPrefEn =
+        {
+            0, 1, 2, 3, 4, 12, 14, 13, 5, 6, 7, 8, 9, 10, 11, 15
+        };
+        public static int[] LanguagePreference => L10n.Lang == "en" ? LangPrefEn : LangPrefZh;
 
         // Complete NACP field table (offsets verified in references/nacp.md).
+        // Label / Note 保存中文原文作为词条 key，展示与报错时按当前语言实时翻译。
         public static readonly NacpFieldDef[] NacpFields =
         {
-            new NacpFieldDef { Key="isbn", Offset=0x3000, Size=0x25, Kind=FieldKind.Str, Label="ISBN", Note=L10n.T("多数真机包全 0") },
-            new NacpFieldDef { Key="startup_user_account", Offset=0x3025, Size=1, Kind=FieldKind.U8, Label=L10n.T("启动时选用户"), Note=L10n.T("0=None 1=Required（真机恒 1）") },
-            new NacpFieldDef { Key="supported_languages", Offset=0x302C, Size=4, Kind=FieldKind.U32, Label=L10n.T("支持语言掩码"), Note=L10n.T("16 位；建议用「语言」页勾选") },
-            new NacpFieldDef { Key="video_capture", Offset=0x3035, Size=1, Kind=FieldKind.U8, Label=L10n.T("录像权限"), Note=L10n.T("0=禁止 1=30s 2=60s") },
-            new NacpFieldDef { Key="data_loss_confirmation", Offset=0x3036, Size=1, Kind=FieldKind.U8, Label=L10n.T("数据丢失确认"), Note=L10n.T("真机恒 1") },
-            new NacpFieldDef { Key="presence_group_id", Offset=0x3038, Size=8, Kind=FieldKind.U64, Label="Presence Group ID", Note=L10n.T("通常 = 自身 title id") },
-            new NacpFieldDef { Key="age_ratings", Offset=0x3040, Size=0x20, Kind=FieldKind.Blob, Label=L10n.T("年龄分级(32B)"), Note=L10n.T("32 个独立 u8（每地区 1 字节），FF=未分级；勿改，0x3060 起是 display_version") },
-            new NacpFieldDef { Key="display_version", Offset=0x3060, Size=0x10, Kind=FieldKind.Str, Label=L10n.T("显示版本号"), Note=L10n.T("HOME 显示的版本字符串") },
-            new NacpFieldDef { Key="addon_content_base_id", Offset=0x3070, Size=8, Kind=FieldKind.U64, Label=L10n.T("DLC 基准 ID"), Note=L10n.T("无 DLC 填 0") },
-            new NacpFieldDef { Key="save_data_owner_id", Offset=0x3078, Size=8, Kind=FieldKind.U64, Label=L10n.T("存档所有者 ID"), Note=L10n.T("通常 = 自身 title id") },
-            new NacpFieldDef { Key="save_user", Offset=0x3080, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档上限"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="save_journal", Offset=0x3088, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档日志"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="device_save", Offset=0x3090, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档上限"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="device_journal", Offset=0x3098, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档日志"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="bcat", Offset=0x30A0, Size=8, Kind=FieldKind.U64, Label=L10n.T("BCAT 缓存"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="save_user_max", Offset=0x3148, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档上限(max)"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="save_journal_max", Offset=0x3150, Size=8, Kind=FieldKind.U64, Label=L10n.T("单用户存档日志(max)"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="device_save_max", Offset=0x3158, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档上限(max)"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="device_journal_max", Offset=0x3160, Size=8, Kind=FieldKind.U64, Label=L10n.T("设备存档日志(max)"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="temporary_storage", Offset=0x3168, Size=8, Kind=FieldKind.U64, Label=L10n.T("临时存储"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="cache_storage", Offset=0x3170, Size=8, Kind=FieldKind.U64, Label=L10n.T("缓存存储"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="cache_journal", Offset=0x3178, Size=8, Kind=FieldKind.U64, Label=L10n.T("缓存日志"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="cache_max", Offset=0x3180, Size=8, Kind=FieldKind.U64, Label=L10n.T("缓存数据+日志(max)"), Note=L10n.T("字节数") },
-            new NacpFieldDef { Key="cache_index_max", Offset=0x3188, Size=2, Kind=FieldKind.U16, Label=L10n.T("缓存索引上限"), Note=L10n.T("真机常见 16") },
+            new NacpFieldDef { Key="isbn", Offset=0x3000, Size=0x25, Kind=FieldKind.Str, Label="ISBN", Note="多数真机包全 0" },
+            new NacpFieldDef { Key="startup_user_account", Offset=0x3025, Size=1, Kind=FieldKind.U8, Label="启动时选用户", Note="0=None 1=Required（真机恒 1）" },
+            new NacpFieldDef { Key="supported_languages", Offset=0x302C, Size=4, Kind=FieldKind.U32, Label="支持语言掩码", Note="16 位；建议用「语言」页勾选" },
+            new NacpFieldDef { Key="video_capture", Offset=0x3035, Size=1, Kind=FieldKind.U8, Label="录像权限", Note="0=禁止 1=30s 2=60s" },
+            new NacpFieldDef { Key="data_loss_confirmation", Offset=0x3036, Size=1, Kind=FieldKind.U8, Label="数据丢失确认", Note="真机恒 1" },
+            new NacpFieldDef { Key="presence_group_id", Offset=0x3038, Size=8, Kind=FieldKind.U64, Label="Presence Group ID", Note="通常 = 自身 title id" },
+            new NacpFieldDef { Key="age_ratings", Offset=0x3040, Size=0x20, Kind=FieldKind.Blob, Label="年龄分级(32B)", Note="32 个独立 u8（每地区 1 字节），FF=未分级；勿改，0x3060 起是 display_version" },
+            new NacpFieldDef { Key="display_version", Offset=0x3060, Size=0x10, Kind=FieldKind.Str, Label="显示版本号", Note="HOME 显示的版本字符串" },
+            new NacpFieldDef { Key="addon_content_base_id", Offset=0x3070, Size=8, Kind=FieldKind.U64, Label="DLC 基准 ID", Note="无 DLC 填 0" },
+            new NacpFieldDef { Key="save_data_owner_id", Offset=0x3078, Size=8, Kind=FieldKind.U64, Label="存档所有者 ID", Note="通常 = 自身 title id" },
+            new NacpFieldDef { Key="save_user", Offset=0x3080, Size=8, Kind=FieldKind.U64, Label="单用户存档上限", Note="字节数" },
+            new NacpFieldDef { Key="save_journal", Offset=0x3088, Size=8, Kind=FieldKind.U64, Label="单用户存档日志", Note="字节数" },
+            new NacpFieldDef { Key="device_save", Offset=0x3090, Size=8, Kind=FieldKind.U64, Label="设备存档上限", Note="字节数" },
+            new NacpFieldDef { Key="device_journal", Offset=0x3098, Size=8, Kind=FieldKind.U64, Label="设备存档日志", Note="字节数" },
+            new NacpFieldDef { Key="bcat", Offset=0x30A0, Size=8, Kind=FieldKind.U64, Label="BCAT 缓存", Note="字节数" },
+            new NacpFieldDef { Key="save_user_max", Offset=0x3148, Size=8, Kind=FieldKind.U64, Label="单用户存档上限(max)", Note="字节数" },
+            new NacpFieldDef { Key="save_journal_max", Offset=0x3150, Size=8, Kind=FieldKind.U64, Label="单用户存档日志(max)", Note="字节数" },
+            new NacpFieldDef { Key="device_save_max", Offset=0x3158, Size=8, Kind=FieldKind.U64, Label="设备存档上限(max)", Note="字节数" },
+            new NacpFieldDef { Key="device_journal_max", Offset=0x3160, Size=8, Kind=FieldKind.U64, Label="设备存档日志(max)", Note="字节数" },
+            new NacpFieldDef { Key="temporary_storage", Offset=0x3168, Size=8, Kind=FieldKind.U64, Label="临时存储", Note="字节数" },
+            new NacpFieldDef { Key="cache_storage", Offset=0x3170, Size=8, Kind=FieldKind.U64, Label="缓存存储", Note="字节数" },
+            new NacpFieldDef { Key="cache_journal", Offset=0x3178, Size=8, Kind=FieldKind.U64, Label="缓存日志", Note="字节数" },
+            new NacpFieldDef { Key="cache_max", Offset=0x3180, Size=8, Kind=FieldKind.U64, Label="缓存数据+日志(max)", Note="字节数" },
+            new NacpFieldDef { Key="cache_index_max", Offset=0x3188, Size=2, Kind=FieldKind.U16, Label="缓存索引上限", Note="真机常见 16" },
         };
+        public static string FieldLabel(NacpFieldDef f) => L10n.T(f.Label);
+        public static string FieldNote(NacpFieldDef f) => L10n.T(f.Note);
 
         public static string GetFieldString(byte[] nacp, NacpFieldDef f)
         {
@@ -134,13 +145,13 @@ namespace NupEditor
                     PutU64(nacp, f.Offset, ParseNum(v, ulong.MaxValue)); break;
                 case FieldKind.Str:
                     byte[] sb = Encoding.UTF8.GetBytes(v);
-                    if (sb.Length >= f.Size) throw new InvalidDataException(L10n.T("{0} 过长（上限 {1} 字节）", (f.Label), (f.Size - 1)));
+                    if (sb.Length >= f.Size) throw new InvalidDataException(L10n.T("{0} 过长（上限 {1} 字节）", FieldLabel(f), (f.Size - 1)));
                     Array.Clear(nacp, f.Offset, f.Size);
                     sb.CopyTo(nacp, f.Offset);
                     break;
                 case FieldKind.Blob:
                     string hex = v.Replace(" ", "").Replace("-", "");
-                    if (hex.Length != f.Size * 2) throw new InvalidDataException(L10n.T("{0} 需要 {1} 位十六进制", (f.Label), (f.Size * 2)));
+                    if (hex.Length != f.Size * 2) throw new InvalidDataException(L10n.T("{0} 需要 {1} 位十六进制", FieldLabel(f), (f.Size * 2)));
                     byte[] raw = new byte[f.Size];
                     for (int i = 0; i < f.Size; i++) raw[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
                     raw.CopyTo(nacp, f.Offset);
@@ -414,7 +425,7 @@ namespace NupEditor
                     try { n = ParseNum(v, max); }
                     catch (Exception)
                     {
-                        return L10n.T("{0}：数值格式无效或超出范围（请输入 0~{1} 的十进制，或 0x 前缀十六进制）", (f.Label), (max));
+                        return L10n.T("{0}：数值格式无效或超出范围（请输入 0~{1} 的十进制，或 0x 前缀十六进制）", FieldLabel(f), (max));
                     }
                     switch (f.Key)
                     {
@@ -435,19 +446,19 @@ namespace NupEditor
                 }
                 case FieldKind.Str:
                 {
-                    if (v.Contains('\0')) return L10n.T("{0}：不能包含 NUL 字符", (f.Label));
+                    if (v.Contains('\0')) return L10n.T("{0}：不能包含 NUL 字符", FieldLabel(f));
                     int len = Encoding.UTF8.GetByteCount(v);
-                    if (len >= f.Size) return L10n.T("{0}：过长（{1} 字节，上限 {2} 字节）", (f.Label), (len), (f.Size - 1));
+                    if (len >= f.Size) return L10n.T("{0}：过长（{1} 字节，上限 {2} 字节）", FieldLabel(f), (len), (f.Size - 1));
                     return null;
                 }
                 case FieldKind.Blob:
                 {
                     string hex = v.Replace(" ", "").Replace("-", "");
                     if (hex.Length != f.Size * 2)
-                        return L10n.T("{0}：需要 {1} 位十六进制（当前 {2} 位）", (f.Label), (f.Size * 2), (hex.Length));
+                        return L10n.T("{0}：需要 {1} 位十六进制（当前 {2} 位）", FieldLabel(f), (f.Size * 2), (hex.Length));
                     for (int i = 0; i < hex.Length; i++)
                         if (!Uri.IsHexDigit(hex[i]))
-                            return L10n.T("{0}：包含非法十六进制字符 '{1}'", (f.Label), (hex[i]));
+                            return L10n.T("{0}：包含非法十六进制字符 '{1}'", FieldLabel(f), (hex[i]));
                     return null;
                 }
             }

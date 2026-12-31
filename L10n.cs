@@ -135,6 +135,9 @@ namespace NupEditor
             {
                 foreach (DataGridViewColumn col in dgv.Columns)
                     col.HeaderText = Translate(col.HeaderText);
+                foreach (DataGridViewRow row in dgv.Rows)
+                    foreach (DataGridViewCell cell in row.Cells)
+                        if (cell.Value is string cs) cell.Value = Translate(cs);
             }
             if (c is ToolStrip ts)
             {
@@ -150,6 +153,23 @@ namespace NupEditor
             if (Lang == "en")
                 return En.TryGetValue(s, out var en) ? en : s;
             return Zh.TryGetValue(s, out var zh) ? zh : s;
+        }
+
+        /// <summary>切换语言时重译日志中可直接匹配词条的整行（保留时间戳与带参数的动态行）。</summary>
+        public static string TranslateLog(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            string[] lines = text.Replace("\r\n", "\n").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                string prefix = "";
+                if (line.Length > 11 && line[0] == '[' && line[9] == ']' && line[10] == ' ')
+                { prefix = line.Substring(0, 11); line = line.Substring(11); }
+                string t = Translate(line);
+                if (!string.Equals(t, line, StringComparison.Ordinal)) lines[i] = prefix + t;
+            }
+            return string.Join("\n", lines);
         }
     }
 }
